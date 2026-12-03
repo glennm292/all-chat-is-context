@@ -16,8 +16,8 @@ Change it there, not here: re-running the skill's installer replaces this folder
 - `runner.py` serves the stock query page (`assets/dactal.html`, pulled with the skill's
   `run.py fetch-frontend`) on that export, rebuilding it on page load when stale and every
   two minutes in the background while the page is in use (the loop rests after 15 minutes
-  without a page load). Each rebuild runs as its own short-lived program
-  (`python -m workspace_data.export`), so the memory a rebuild needs -- a few hundred MB on a
+  without a page load). Each rebuild runs in its own short-lived process (a freshly spawned
+  interpreter running `export.rebuild_in_own_process`), so the memory a rebuild needs -- a few hundred MB on a
   large machine -- is freed when it ends instead of staying with the server; the program also
   offers itself as the first thing stopped when memory runs short. A page load reuses the
   machine's cached folder tree however old it is; the background loop re-walks it every ten
@@ -30,7 +30,8 @@ Check every saved query against the real engine with
 
 Data that lives in a project's code (a game's roster, a built-in catalog) reaches the Data app
 through a `datasets.py` module in the project's package (`system/apps/<app>/src/<package>/`).
-Run as `python -m <package>.datasets` under the root venv, it writes to stdout one packaged item
+Run as `python -m <package>.datasets` under the project's own venv
+(`system/apps/<app>/.venv`; the root venv with its `src/` on the path for a project with none), it writes to stdout one packaged item
 per project (its collections as properties of a single object), its saved views, and whether it
 takes in the app's own stored records:
 

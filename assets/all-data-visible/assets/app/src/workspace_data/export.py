@@ -19,6 +19,9 @@ from workspace_data import collect, machine_files
 
 DBNAME = "workspace"
 FIRST_TOUR_QUERY = "everything in this workspace"
+# Written beside the export: the hash of the whole export and one per dataset. A page that is
+# already open reads this to tell what moved without pulling the export itself down again.
+VERSIONS_NAME = f"{DBNAME}.versions.json"
 
 CONNECTORS = [
     {
@@ -404,6 +407,30 @@ def build_export(machine_max_age: float = machine_files.MAX_AGE_SECONDS) -> dict
     }
 
 
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def dataset_versions(data: dict) -> dict[str, str]:
+    """A content hash per dataset, so a page already open can fetch back only what moved.
+
+    Without it the only version there is covers the whole export, and one changed record means
+    re-importing every dataset -- tens of megabytes, while the person is reading a result.
+    """
+    return {
+        name: _hash(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+        for name, value in data.items()
+    }
+
+
+def write_versions(path: Path, body: str, data: dict) -> None:
+    """Write the export's version sidecar: the whole export's hash, and one per dataset."""
+    payload = {"version": _hash(body), "datasets": dataset_versions(data)}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 # The catalog alone (one row per dataset, with its group), written beside the export so another app
 # can tell which datasets belong to which app or skill without reading the whole export.
 CATALOG_FILE = "datasets.json"
@@ -427,21 +454,25 @@ def write_export(path: Path, machine_max_age: float = machine_files.MAX_AGE_SECO
 
     The machine's folder tree is re-walked when its cache is older than ``machine_max_age``.
     """
-    # Not sort_keys: ``build_export`` already puts every object's properties in their logical order
-    # (``logical``), and sorting here would alphabetize them.
     built = build_export(machine_max_age)
     write_catalog(path.with_name(CATALOG_FILE), built["data"].get("datasets", []))
+    # Not sort_keys: ``build_export`` already puts every object's properties in their logical order
+    # (``logical``), and sorting here would alphabetize them.
     body = json.dumps(built, ensure_ascii=False, separators=(",", ":"))
+    versions_path = path.with_name(VERSIONS_NAME)
     try:
-        if path.read_text(encoding="utf-8") == body:
-            return False
+        unchanged = path.read_text(encoding="utf-8") == body
     except OSError:
-        pass
+        unchanged = False
+    if unchanged and versions_path.is_file():
+        return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(body, encoding="utf-8")
-    tmp.replace(path)
-    return True
+    if not unchanged:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(body, encoding="utf-8")
+        tmp.replace(path)
+    write_versions(versions_path, body, built["data"])
+    return not unchanged
 
 
 def content_version(path: Path) -> str:
@@ -451,21 +482,32 @@ def content_version(path: Path) -> str:
         return "none"
 
 
-def main() -> None:
-    """``python -m workspace_data.export <path> [<machine max age>]``: one rebuild, then exit.
+def rebuild_in_own_process(path: Path, machine_max_age: float) -> None:
+    """One rebuild, as the body of the short-lived process the runner starts for it.
 
-    The runner rebuilds in this separate, short-lived process because a rebuild briefly holds the
+    The runner rebuilds in a separate, short-lived process because a rebuild briefly holds the
     whole export (and the machine's folder tree) in memory, and a long-running Python process
-    keeps memory it once used. Run as a program, it volunteers to be the first one stopped when
-    the machine runs short of memory: the next rebuild simply tries again.
+    keeps memory it once used. That process volunteers to be the first one stopped when the
+    machine runs short of memory: the next rebuild simply tries again.
     """
-    max_age = float(sys.argv[2]) if len(sys.argv) > 2 else machine_files.MAX_AGE_SECONDS
-    write_export(Path(sys.argv[1]), max_age)
-
-
-if __name__ == "__main__":
     try:
         Path("/proc/self/oom_score_adj").write_text("1000")
     except OSError:
         pass
+    # Nobody is waiting on this: it runs so an open page can catch up with a change that has
+    # already happened. Whatever the person is actually doing goes first.
+    try:
+        os.nice(10)
+    except OSError:
+        pass
+    write_export(path, machine_max_age)
+
+
+def main() -> None:
+    """``python -m workspace_data.export <path> [<machine max age>]``: one rebuild by hand, then exit."""
+    max_age = float(sys.argv[2]) if len(sys.argv) > 2 else machine_files.MAX_AGE_SECONDS
+    rebuild_in_own_process(Path(sys.argv[1]), max_age)
+
+
+if __name__ == "__main__":
     main()

@@ -43,13 +43,16 @@ FILE_ROOTS_HIDDEN_OK = ("memories",)
 APP_DATA_SKIPPED = frozenset({"chat", "browser", "terminal", "workspace-data"})
 APPS_DIR = Path("system/apps")
 SELF_APP = "workspace-data"
-# The interpreter a project's dataset module runs under when the project has no venv of its own (an older
-# workspace, where every app under system/apps/ is installed into the root venv).
+# The interpreter a project's dataset module runs under when the project has no venv of its own:
+# the root venv. A user app is a standalone project with its own .venv, which holds the
+# libraries its module imports (another user app included), so that one is used when present.
 PROJECT_PYTHON = os.environ.get("WORKSPACE_DATA_PROJECT_PYTHON", ".venv/bin/python")
 PROVIDER_TIMEOUT_SECONDS = 60
 TABLE_SUFFIXES = (".json", ".jsonl", ".csv", ".tsv")
 TABLE_MAX_ROWS = 5000
 TABLE_MAX_BYTES = 20_000_000
+# Folders in a project that hold build output or test material, not the project's data.
+PROJECT_DIRS_SKIPPED = frozenset({"node_modules", "dist", "__pycache__", "testdata", "tests", "fixtures"})
 BUILD_CONFIG_FILES = frozenset(
     {
         "package.json",
@@ -64,6 +67,64 @@ BUILD_CONFIG_FILES = frozenset(
 )
 MESSAGE_TEXT_LIMIT = 2000
 TRANSCRIPT_GLOB = "events/*/common_transcript/events.jsonl"
+
+# Everywhere the collectors below read from. Walked (stat only, never read) to answer the one
+# cheap question "has anything changed since the last export?" -- a full rebuild is seconds of
+# work, so it is worth a tenth of a second to find out it is not needed. A collector that reads
+# from somewhere new belongs on this list, or its records go stale between the slow rebuilds.
+WATCHED_ROOTS = (
+    WORKSPACE_DATA,
+    SKILLS_DIR,
+    APPS_DIR,
+    ROUTINE_DEFINITIONS_DIR,
+    MNGR_HOST_DIR,
+    TICKETS_DIR,
+)
+# Not worth walking: build output, virtual environments, and caches hold nothing a collector reads.
+STAMP_DIRS_SKIPPED = frozenset({"__pycache__", "node_modules", ".venv", ".git", "dist", ".cache"})
+# This app's own data directory, left out of the stamp on purpose: writing the export would
+# otherwise move the stamp that triggered it, and the rebuild would go round forever.
+SELF_DATA_DIR = Path(
+    os.environ.get("WORKSPACE_DATA_DATA_DIR", str(WORKSPACE_DATA / ".apps" / SELF_APP))
+)
+
+
+def sources_stamp(roots: tuple[Path, ...] = WATCHED_ROOTS) -> str:
+    """A short string that changes whenever anything the collectors read has been touched.
+
+    Metadata only -- it stats each file and reads none of them -- so it costs a fraction of what
+    building the export costs and can be asked often. It answers "something moved", never what:
+    a file written back with its old contents still moves it, and the export itself then finds
+    the content unchanged and stays as it is.
+    """
+    newest, count, total = 0.0, 0, 0
+    # Compared as absolute paths: the roots are relative to the repo root, but this app's own
+    # data directory can be given as an absolute path (a throwaway instance does exactly that),
+    # and a miss here would have every rebuild trigger the next one.
+    skipped = os.path.abspath(SELF_DATA_DIR)
+    pending = [str(root) for root in roots]
+    while pending:
+        directory = pending.pop()
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if (
+                        entry.name not in STAMP_DIRS_SKIPPED
+                        and os.path.abspath(entry.path) != skipped
+                    ):
+                        pending.append(entry.path)
+                    continue
+                stats = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            newest = max(newest, stats.st_mtime)
+            total += stats.st_size
+            count += 1
+    return f"{newest:.3f}-{count}-{total}"
 
 
 def _timezone() -> ZoneInfo | None:
@@ -968,6 +1029,43 @@ def _user_projects() -> Iterator[tuple[str, Path]]:
             yield name, manifest_path.parent
 
 
+RENDERER_FILE = "dactal_render.js"
+
+
+def project_asset_dirs() -> dict[str, Path]:
+    """app name -> the assets directory of the one package of each app the user had built.
+
+    An app with no ``src/<package>/assets`` directory, or with several packages carrying one, is
+    left out: there would be no single answer to what ``<app>/<file>`` means.
+    """
+    found: dict[str, Path] = {}
+    for app, app_dir in _user_projects():
+        assets = [
+            package_dir / "assets"
+            for package_dir in (
+                sorted((app_dir / "src").glob("*/")) if (app_dir / "src").is_dir() else []
+            )
+            if (package_dir / "assets").is_dir()
+        ]
+        if len(assets) == 1:
+            found[app] = assets[0]
+    return found
+
+
+def collect_project_renderers() -> list[tuple[str, Path]]:
+    """(app name, its renderer file) for every user-built app that ships a DACTAL renderer.
+
+    A project draws its own rows on the query page by putting a ``dactal_render.js`` in its
+    package's ``assets`` directory. It is loaded as a module from this app's own origin, so a
+    relative import in it (``./row_format.js``) reaches its sibling in the same directory.
+    """
+    return [
+        (app, assets / RENDERER_FILE)
+        for app, assets in sorted(project_asset_dirs().items())
+        if (assets / RENDERER_FILE).is_file()
+    ]
+
+
 def _tree_mtime(root: Path) -> float:
     return max((p.stat().st_mtime for p in root.rglob("*.py")), default=0.0)
 
@@ -986,30 +1084,30 @@ def _run_provider(app: str, package: str, package_dir: Path) -> tuple[list[dict]
     cached = _PROVIDER_CACHE.get(package)
     if cached and cached[0] == key:
         return cached[1], cached[2]
-    # own-process: other-tree -- a project's datasets module is another app's code, found at run time, and runs
-    # in that app's own venv, which holds dependencies this app's venv lacks, so an import here could not load it
     source = str(package_dir / "datasets.py")
     try:
-        # The project's own venv (every user app is a standalone project with one), else the root venv.
         own_python = package_dir.parent.parent / ".venv" / "bin" / "python"
         if own_python.exists():
-            python = str(own_python)
+            # The project's own venv installs it and everything it imports.
+            python, env = str(own_python), dict(os.environ)
         else:
             python = PROJECT_PYTHON if Path(PROJECT_PYTHON).exists() else sys.executable
-        # import-path: other-tree -- the project's source tree is found at run time, and a project with no venv of
-        # its own runs under an interpreter its package is not installed in
-        env = {
-            **os.environ,
-            "PYTHONPATH": os.pathsep.join(
-                filter(
-                    None,
-                    [
-                        str(package_dir.parent.resolve()),
-                        os.environ.get("PYTHONPATH", ""),
-                    ],
-                )
-            ),
-        }
+            # A project with no venv of its own: its source goes first on the path, so its
+            # module runs even though that interpreter does not install it.
+            # import-path: other-tree -- the project is found by scanning system/apps at run time and has no venv that installs it
+            env = {
+                **os.environ,
+                "PYTHONPATH": os.pathsep.join(
+                    filter(
+                        None,
+                        [
+                            str(package_dir.parent.resolve()),
+                            os.environ.get("PYTHONPATH", ""),
+                        ],
+                    )
+                ),
+            }
+        # A process of its own: the module belongs to another project and runs in that project's venv.
         proc = subprocess.run(
             [python, "-m", f"{package}.datasets"],
             env=env,
@@ -1110,7 +1208,7 @@ def collect_project_datasets() -> tuple[list[dict], frozenset[str]]:
             ):
                 continue
             if any(
-                part.startswith(".") or part in ("node_modules", "dist", "__pycache__")
+                part.startswith(".") or part in PROJECT_DIRS_SKIPPED
                 for part in rel.parts
             ):
                 continue
