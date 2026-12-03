@@ -581,3 +581,21 @@ def test_the_stamp_ignores_what_the_export_itself_writes(
     (own / "workspace.json").write_text("{}")
 
     assert collect.sources_stamp(roots) == before
+
+
+def test_the_shape_version_moves_with_saved_views_but_not_with_data() -> None:
+    """A changed record must not make every page re-import the whole export; a changed view must."""
+    built = {"data": {"chats": [{"id": "a"}]}, "export": {"dbname": "workspace"}, "queries": [{"name": "x"}]}
+    more_data = {**built, "data": {"chats": [{"id": "a"}, {"id": "b"}]}}
+    new_view = {**built, "queries": [{"name": "x"}, {"name": "y"}]}
+
+    assert export.shape_version(more_data) == export.shape_version(built)
+    assert export.shape_version(new_view) != export.shape_version(built)
+
+
+def test_the_sidecar_carries_the_shape_version(workspace: Path, tmp_path: Path) -> None:
+    target = tmp_path / "out" / "workspace.json"
+    export.write_export(target, machine_max_age=float("inf"))
+    sidecar = json.loads((target.parent / export.VERSIONS_NAME).read_text(encoding="utf-8"))
+    built = json.loads(target.read_text(encoding="utf-8"))
+    assert sidecar["shape"] == export.shape_version(built)

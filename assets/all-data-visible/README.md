@@ -75,6 +75,11 @@ test material, project renderers, and a page that catches up without being reloa
 the first tag is v3.6.0 rather than v3.0.0 -- pinning it gets you what is here now, not what
 the format looked like when it settled.
 
+Since then: v3.7.0 (2026-12-03) added `try-query` and the dataset catalog beside the export;
+v3.8.0 (2026-12-03) makes the page open fast -- it never waits on a
+rebuild, arrives with its first view already drawn, and opens from the browser's stored copy,
+pulling only the datasets that changed instead of the whole export.
+
 A change that alters how an existing query reads is a major; anything additive is a minor.
 
 ## Provenance

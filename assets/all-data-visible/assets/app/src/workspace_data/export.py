@@ -19,6 +19,11 @@ from workspace_data import collect, machine_files
 
 DBNAME = "workspace"
 FIRST_TOUR_QUERY = "everything in this workspace"
+FIRST_TOUR_NOTE = (
+    "Everything this workspace keeps that is yours, one dataset per row. Click 'open »' "
+    "to see a dataset. Every view after this one is a different question of this same data, "
+    "and the query box above always shows exactly what produced the table."
+)
 # Written beside the export: the hash of the whole export and one per dataset. A page that is
 # already open reads this to tell what moved without pulling the export itself down again.
 VERSIONS_NAME = f"{DBNAME}.versions.json"
@@ -101,11 +106,7 @@ def build_queries(dataset_names: list[str], extra_queries: list[dict]) -> list[d
             "order": 1,
             "hide": ["browse", "source"],
             "query": "datasets#-group,-rows |open=(...qlink=(...id=(.id),query=(.browse),text=~[open »]))"
-            + note(
-                "Everything this workspace keeps that is yours, one dataset per row. Click 'open »' "
-                "to see a dataset. Every view after this one is a different question of this same data, "
-                "and the query box above always shows exactly what produced the table."
-            ),
+            + note(FIRST_TOUR_NOTE),
         },
         {
             "name": "data from your projects",
@@ -423,9 +424,23 @@ def dataset_versions(data: dict) -> dict[str, str]:
     }
 
 
-def write_versions(path: Path, body: str, data: dict) -> None:
-    """Write the export's version sidecar: the whole export's hash, and one per dataset."""
-    payload = {"version": _hash(body), "datasets": dataset_versions(data)}
+def shape_version(built: dict) -> str:
+    """A hash of everything in the export but its datasets: the saved views and the export's settings.
+
+    A page keeps its own stored copy and catches up on changed datasets one by one, so only a
+    change to this needs it to import the whole export again.
+    """
+    rest = {key: value for key, value in built.items() if key != "data"}
+    return _hash(json.dumps(rest, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def write_versions(path: Path, body: str, built: dict) -> None:
+    """Write the export's version sidecar: the whole export's hash, its shape's, and one per dataset."""
+    payload = {
+        "version": _hash(body),
+        "shape": shape_version(built),
+        "datasets": dataset_versions(built["data"]),
+    }
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
@@ -471,7 +486,7 @@ def write_export(path: Path, machine_max_age: float = machine_files.MAX_AGE_SECO
         tmp = path.with_suffix(".tmp")
         tmp.write_text(body, encoding="utf-8")
         tmp.replace(path)
-    write_versions(versions_path, body, built["data"])
+    write_versions(versions_path, body, built)
     return not unchanged
 
 

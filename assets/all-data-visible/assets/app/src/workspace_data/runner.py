@@ -4,7 +4,7 @@ Installed by the all-data-visible skill (.agents/skills/all-data-visible/). The 
 of its own: its front door is the stock DACTAL query page, opened on the narrated tour of the
 workspace's export. What it serves:
 
-- ``/`` refreshes the export if it is stale and redirects to the query page on the tour's first
+- ``/`` serves the saved export at once (rebuilding a stale one behind the page) and redirects to the query page on the tour's first
   view.
 - ``/dactal.html`` is the stock front-end (pulled by the skill's ``fetch-frontend``), with
   injected: the content-hash-gated reload bootstrap (the browser keeps its own explorable copy
@@ -137,6 +137,27 @@ def _rebuild(
         raise ExportRebuildError(f"export rebuild failed: {error!r}") from error
 
 
+def _refresh_quietly() -> None:
+    try:
+        refresh_export(STALE_AFTER_SECONDS, ANY_AGE)
+    except OSError as error:
+        app.logger.warning("refresh after a page open failed: %s", error)
+
+
+def _export_for_page() -> None:
+    """Make sure a page about to open has data, without making it wait for fresh data.
+
+    A rebuild takes seconds, and the page catches up with a newer export on its own (the live
+    data poll), so a page open waits only when there is no export at all. Otherwise it is served
+    the saved one at once and a stale export is rebuilt behind it.
+    """
+    if not EXPORT_PATH.exists():
+        refresh_export(STALE_AFTER_SECONDS, ANY_AGE)
+        return
+    if time.monotonic() - _last_refresh["at"] >= STALE_AFTER_SECONDS and not _refresh_lock.locked():
+        threading.Thread(target=_refresh_quietly, name="export-page-refresh", daemon=True).start()
+
+
 def _page_used() -> None:
     _last_used["at"] = time.monotonic()
 
@@ -216,15 +237,18 @@ def _background_refresh() -> None:
 # one here would run it before the page's engine exists.
 _FRONTEND_SCRIPTS = ("dactal.js", "dactal_storage_indexeddb.js", "dactal_utils.js")
 
-# Re-import the browser's private copy only when the export's content hash changed -- or when
-# STORED_COPY_REVISION moves, which makes every browser re-import once. Bump it when a change
+# Re-import the browser's whole private copy only when the export's shape changed (its saved views
+# or settings: ``export.shape_version``; a changed dataset is pulled on its own by
+# _LIVE_DATA_SCRIPT, from the stored copy's own dataset versions) -- or when STORED_COPY_REVISION
+# moves, which makes every browser re-import once. Bump it when a change
 # to how the page treats its stored copy must reach copies stored before it (2: drop what the
-# export no longer has, ``_RETIRE_SCRIPT``).
-STORED_COPY_REVISION = "2"
+# export no longer has, ``_RETIRE_SCRIPT``; 3: datasets catch up one by one, so the stored copy
+# must start with its dataset versions recorded).
+STORED_COPY_REVISION = "3"
 _RELOAD_BOOTSTRAP = """<script>(function(){{try{{
   var v="{version}"; var p=new URLSearchParams(location.search);
   var db=p.get('dbname'); if(!db) return; var key='dactal_dv_'+db;
-  if(p.get('reset')){{ localStorage.setItem(key,v); return; }}
+  if(p.get('reset')){{ localStorage.setItem(key,v); localStorage.removeItem('dactal_dsv_'+db); return; }}
   if(localStorage.getItem(key)!==v){{ localStorage.setItem(key,v); p.set('reset','1');
     location.replace(location.pathname+'?'+p.toString()+location.hash); }}
 }}catch(e){{}}}})();</script>"""
@@ -356,7 +380,20 @@ _SAVED_VIEWS_SCRIPT = """<script>(function(){
 # are _SAVED_VIEWS_SCRIPT's) and never the query box they may be typing in.
 _LIVE_DATA_SCRIPT = """<script>(function(){
   var POLL_MS = %(poll_ms)d;
+  // The dataset versions the browser's stored copy holds, kept beside it: a page opened on that
+  // copy pulls what moved since, instead of the whole export being imported again.
+  var versionsKey = 'dactal_dsv_' + (new URLSearchParams(location.search).get('dbname') || '');
   var known = null;
+  try { known = JSON.parse(localStorage.getItem(versionsKey) || 'null'); } catch (e) {}
+  function remember(){ try { localStorage.setItem(versionsKey, JSON.stringify(known)); } catch (e) {} }
+  // The engine fetches and imports the whole export on every open, stored copy or not. With a
+  // stored copy whose dataset versions are recorded, skip that (the export is tens of megabytes):
+  // the first look below pulls just the datasets that moved. The connectors still load.
+  var datafileInit = window.dactal_datafile_init;
+  window.dactal_datafile_init = function(dbname, resetdata){
+    var stored = known !== null && !resetdata && typeof dactal !== 'undefined' && dactal.data && dactal.data.datasets;
+    return stored ? datafileInit.call(this, null, resetdata) : datafileInit.apply(this, arguments);
+  };
   function currentQuery(){ var box = document.getElementById('dactal'); return box ? box.value : ''; }
   function editing(){ return document.activeElement && document.activeElement.id === 'dactal'; }
   async function tick(lookNow){
@@ -365,7 +402,7 @@ _LIVE_DATA_SCRIPT = """<script>(function(){
       var response = await fetch('versions' + (lookNow ? '?check=1' : ''), {cache: 'no-store'});
       if (!response.ok) return;
       var now = (await response.json()).datasets || {};
-      if (known === null) { known = now; return; }
+      if (known === null) { known = now; remember(); return; }
       var changed = Object.keys(now).filter(function(name){ return known[name] !== now[name]; });
       var gone = Object.keys(known).filter(function(name){ return !(name in now); });
       if (!changed.length && !gone.length) return;
@@ -385,6 +422,7 @@ _LIVE_DATA_SCRIPT = """<script>(function(){
       // the same pruning _RETIRE_SCRIPT does when a whole export is re-imported.
       gone.forEach(function(name){ delete dactal.data[name]; dactaldb.remove(name); });
       known = now;
+      remember();
       // Show it, when what is on screen is built from something that just moved and the person
       // is not mid-edit. runQuery() with no argument re-runs whatever the query box holds.
       var query = currentQuery();
@@ -397,13 +435,85 @@ _LIVE_DATA_SCRIPT = """<script>(function(){
   // in whatever window was in front of it, so ask the server to look straight away.
   document.addEventListener('visibilitychange', function(){ if (!document.hidden) tick(true); });
   window.setInterval(function(){ tick(false); }, POLL_MS);
-  window.addEventListener('load', function(){ tick(true); });
+  // The first look waits for the page to have loaded its stored copy and run its first query,
+  // so what it pulls lands on that copy and re-runs what is on screen.
+  window.addEventListener('load', function(){
+    var wait = window.setInterval(function(){
+      if (document.body.classList.contains('loading')) return;
+      window.clearInterval(wait); tick(true);
+    }, 100);
+  });
 })();</script>"""
 
 
-def served_dactal_html() -> str:
+# Shown the moment the page arrives, while the page itself is still loading the export (seconds,
+# on a first visit: the whole export comes down and is stored in the browser). It is drawn from
+# the small catalog written beside the export, and it goes away as soon as the page has run its
+# first query -- the page drops its ``loading`` class at exactly that point.
+_PREBUILT_STYLE = """<style>
+#ws-prebuilt {display: none}
+body.loading #ws-prebuilt {display: block}
+#ws-prebuilt .ws-status {color: teal; margin: 4px 0 12px}
+#ws-prebuilt .ws-title {font-weight: bold; margin-bottom: 8px}
+#ws-prebuilt table {border-collapse: collapse}
+#ws-prebuilt td.ws-num {text-align: right}
+</style>"""
+
+
+def _prebuilt_first_view(query: str | None) -> str:
+    """The page's first view, written out ahead of the page: shown until the live page takes over.
+
+    For the tour's first view (where the page opens) that is the table of datasets, sorted as the
+    view sorts it; for any other query, a plain line saying the data is loading.
+    """
+    status = '<div class="ws-status">loading...</div>'
+    rows: list[dict] = []
+    if (query or "").replace("_", " ") in ("", export.FIRST_TOUR_QUERY):
+        try:
+            loaded = json.loads((EXPORT_PATH.parent / export.CATALOG_FILE).read_text())
+            rows = [r for r in loaded if isinstance(r, dict)]
+        except (OSError, ValueError):
+            rows = []
+    if not rows:
+        return f'<div id="ws-prebuilt">{status}</div>'
+    rows.sort(key=lambda r: int(r.get("rows") or 0), reverse=True)
+    rows.sort(key=lambda r: str(r.get("group") or ""), reverse=True)
+    cells = "".join(
+        "<tr><td>{}</td><td>{}</td><td class=\"ws-num\">{}</td><td>{}</td></tr>".format(
+            html.escape(str(r.get("id", ""))),
+            html.escape(str(r.get("group", ""))),
+            html.escape(str(r.get("rows", ""))),
+            html.escape(str(r.get("about", ""))),
+        )
+        for r in rows
+    )
+    return (
+        '<div id="ws-prebuilt">'
+        f'<div class="ws-title">{html.escape(export.FIRST_TOUR_QUERY)}</div>'
+        f"{status}"
+        f'<p class="note">{html.escape(export.FIRST_TOUR_NOTE)}</p>'
+        "<table><tr><th>id</th><th>group</th><th>rows</th><th>about</th></tr>"
+        f"{cells}</table></div>"
+    )
+
+
+def _shape_version() -> str:
+    """The export's shape version from its sidecar; the whole export's hash before there is one."""
+    try:
+        shape = json.loads(EXPORT_PATH.with_name(export.VERSIONS_NAME).read_text(encoding="utf-8")).get("shape")
+    except (OSError, ValueError, AttributeError):
+        shape = None
+    return shape if isinstance(shape, str) and shape else export.content_version(EXPORT_PATH)
+
+
+def served_dactal_html(query: str | None = None) -> str:
     page = (ASSETS / "dactal.html").read_text(encoding="utf-8")
-    version = export.content_version(EXPORT_PATH)
+    page = page.replace("<div id=messages>", _PREBUILT_STYLE + "<div id=messages>", 1)
+    # After the page's banner, which is drawn over whatever sits above it.
+    page = page.replace(
+        "<div id=pageheader", _prebuilt_first_view(query) + "<div id=pageheader", 1
+    )
+    version = _shape_version()
     page = page.replace(
         "<head>", "<head>\n" + _RELOAD_BOOTSTRAP.format(version=f"{version}.{STORED_COPY_REVISION}"), 1
     )
@@ -525,7 +635,7 @@ app = Flask("workspace_data", static_folder=None)
 @app.route("/")
 def index() -> WerkzeugResponse:
     _page_used()
-    refresh_export(STALE_AFTER_SECONDS, ANY_AGE)
+    _export_for_page()
     return redirect(
         f"dactal.html?dbname={export.DBNAME}&query={quote(export.FIRST_TOUR_QUERY)}"
     )
@@ -534,8 +644,11 @@ def index() -> WerkzeugResponse:
 @app.route("/dactal.html")
 def dactal_html() -> Response:
     _page_used()
-    refresh_export(STALE_AFTER_SECONDS, ANY_AGE)
-    response = Response(served_dactal_html(), mimetype="text/html")
+    _export_for_page()
+    response = Response(
+        served_dactal_html(request.args.get("query") or request.args.get("queryname")),
+        mimetype="text/html",
+    )
     response.headers["Cache-Control"] = "no-store"
     return response
 

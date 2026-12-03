@@ -288,3 +288,96 @@ def test_a_failed_rebuild_is_counted_and_a_good_one_clears_it(
     monkeypatch.setattr(runner, "refresh_export", lambda *a, **k: None)
     runner._background_tick()
     assert runner._failures["in_a_row"] == 0
+
+
+def test_a_page_open_never_waits_for_a_rebuild_when_an_export_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The saved export is served at once; a stale one is rebuilt in the background."""
+    export_path = tmp_path / "workspace.json"
+    export_path.write_text("{}")
+    monkeypatch.setattr(runner, "EXPORT_PATH", export_path)
+    monkeypatch.setattr(runner, "_last_refresh", {"at": 0.0})
+    started: list[str] = []
+
+    class _Recorded:
+        def __init__(self, target, name: str, daemon: bool) -> None:
+            self.name = name
+
+        def start(self) -> None:
+            started.append(self.name)
+
+    monkeypatch.setattr(runner.threading, "Thread", _Recorded)
+    monkeypatch.setattr(runner, "refresh_export", lambda *a, **k: pytest.fail("page open waited on a rebuild"))
+
+    runner._export_for_page()
+
+    assert started == ["export-page-refresh"]
+
+
+def test_a_page_open_waits_for_the_first_export_when_there_is_none(
+    rebuilds: list[tuple[Path, float]],
+) -> None:
+    runner._export_for_page()
+    assert rebuilds == [(runner.EXPORT_PATH, runner.ANY_AGE)]
+
+
+def test_a_page_open_on_a_fresh_export_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    export_path = tmp_path / "workspace.json"
+    export_path.write_text("{}")
+    monkeypatch.setattr(runner, "EXPORT_PATH", export_path)
+    monkeypatch.setattr(runner, "_last_refresh", {"at": time.monotonic()})
+    monkeypatch.setattr(runner.threading, "Thread", lambda **k: pytest.fail("rebuilt a fresh export"))
+
+    runner._export_for_page()
+
+
+def test_the_page_arrives_with_its_first_view_already_drawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening the Data page shows the datasets table at once, not a blank page while it loads."""
+    monkeypatch.setattr(runner, "EXPORT_PATH", tmp_path / "workspace.json")
+    (tmp_path / export.CATALOG_FILE).write_text(
+        '[{"id": "notes", "group": "workspace", "rows": 3, "about": "Your <notes>"},'
+        ' {"id": "chats", "group": "workspace", "rows": 36, "about": "Your conversations"},'
+        ' {"id": "pokemon", "group": "project: pokemon-duel", "rows": 1, "about": "Duel data"}]'
+    )
+    page = runner.served_dactal_html(export.FIRST_TOUR_QUERY)
+    drawn = page.split('<div id="ws-prebuilt">', 1)[1].split("<div id=pageheader", 1)[0]
+    assert "loading..." in drawn
+    assert "Your &lt;notes&gt;" in drawn
+    # Sorted as the view sorts it: group descending, then most rows first.
+    assert drawn.index("chats") < drawn.index("notes") < drawn.index("pokemon")
+    assert "body.loading #ws-prebuilt {display: block}" in page
+
+
+def test_another_query_arrives_with_only_a_loading_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "EXPORT_PATH", tmp_path / "workspace.json")
+    (tmp_path / export.CATALOG_FILE).write_text('[{"id": "chats", "group": "workspace", "rows": 36}]')
+    drawn = runner._prebuilt_first_view("pokemon.figures")
+    assert "loading..." in drawn
+    assert "<table>" not in drawn
+
+
+def test_the_page_reimports_on_a_shape_change_not_on_a_data_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page's stored copy is kept while only data moves; datasets catch up one by one."""
+    export_path = tmp_path / "workspace.json"
+    export_path.write_text('{"data": {}}')
+    monkeypatch.setattr(runner, "EXPORT_PATH", export_path)
+    sidecar = tmp_path / export.VERSIONS_NAME
+    sidecar.write_text('{"version": "v1", "shape": "shape1", "datasets": {}}')
+    first = runner.served_dactal_html()
+    sidecar.write_text('{"version": "v2", "shape": "shape1", "datasets": {"chats": "c2"}}')
+    assert runner.served_dactal_html() == first
+    sidecar.write_text('{"version": "v3", "shape": "shape2", "datasets": {}}')
+    assert f'"shape2.{runner.STORED_COPY_REVISION}"' in runner.served_dactal_html()
+    # The stored copy's own dataset versions are what the first look compares against.
+    assert "dactal_dsv_" in first
+    # ...and with that copy, the engine does not fetch the whole export again.
+    assert "window.dactal_datafile_init = function" in first
