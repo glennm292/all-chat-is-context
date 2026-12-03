@@ -11,8 +11,8 @@ from pathlib import Path
 from imbue.imbue_common.frozen_model import FrozenModel
 from pydantic import Field
 
-from context import live, permissions
-from context.live import chat_messages, continuing_chat, read_state, split_first_message
+from context import data_catalog, live, permissions
+from context.live import REMINDER_MARK, chat_messages, continuing_chat, read_state, split_first_message
 
 # A pause this long inside one stretch of conversation starts a new divider.
 CONVERSATION_GAP = timedelta(hours=6)
@@ -50,13 +50,15 @@ class ThreadItem(FrozenModel):
 class Artifact(FrozenModel):
     """Something the topic produced, shown in the topic's middle pane."""
 
-    kind: str = Field(description="'app', 'skill' or 'image'")
+    kind: str = Field(description="'app', 'skill', 'image' or 'data' (a view in the Data app)")
     title: str = Field(description="What it is called")
     app: str | None = Field(default=None, description="For an app: its registered name")
     link: str | None = Field(default=None, description="For an app: the address it opens at")
     skill: str | None = Field(default=None, description="For a skill: its name")
     github: str | None = Field(default=None, description="Where it is published, when it is")
     src: str | None = Field(default=None, description="For an image: its path under /media/")
+    query: str | None = Field(default=None, description="For data: the Data app query it opens on (none: the Data app's start)")
+    path: str | None = Field(default=None, description="For data: where in the Data app it opens, after its address")
     version: str | None = Field(default=None, description="Changes whenever the thing itself is modified, so a view of it can reload")
 
 
@@ -75,7 +77,7 @@ class Topic(FrozenModel):
 
 
 class TopicsResponse(FrozenModel):
-    """Every topic, most recently touched first, with Other topics and Internal notes last."""
+    """Every topic, most recently touched first, with New and other topics and Internal notes last."""
 
     topics: list[Topic] = Field(description="The topics")
 
@@ -84,13 +86,56 @@ def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
+OTHER_NAME = "New and other topics"
+_OLD_OTHER_NAME = "Other topics"  # what workspaces sorted before the rename stored
+
+
+def topic_name(raw: dict) -> str:
+    """A topic's name as shown; the catch-all topic stored under its old name reads as its new one."""
+    return OTHER_NAME if raw.get("kind") == "other" and raw["name"] == _OLD_OTHER_NAME else raw["name"]
+
+
+# Its id has an underscore, which no sorted topic's id (a slug of its name) can have.
+DATA_TOPIC = {
+    "id": "_data", "kind": "data", "name": "Data", "segments": [], "artifacts": [{"kind": "data", "title": "All your data"}],
+    "prose": ["Everything this workspace keeps for you, in one place you can read and query yourself, with or without "
+              "the assistant: your conversations, files, notes, apps and skills, and the data of every project. "
+              "Ask about it here, and the assistant can put what it finds in front of you."],
+}
+
+
+def with_fixed_topics(raw_topics: list[dict]) -> list[dict]:
+    """The sorted topics plus the ones every workspace has that the sorter never files into (Data)."""
+    return raw_topics if any(t.get("kind") == "data" for t in raw_topics) else [*raw_topics, DATA_TOPIC]
+
+
+def _artifacts(listed: list[dict], app_links: dict[str, str], data_dir: Path) -> list[Artifact]:
+    """What the topic produced, each followed by a view of the data behind it when the Data app holds some."""
+    data_link = app_links.get(data_catalog.DATA_APP)
+    rows = data_catalog.catalog()
+    found: list[Artifact] = []
+    for a in listed:
+        if a["kind"] == "data":
+            found.append(Artifact(kind="data", title=a["title"], query=a.get("query"), link=data_link,
+                                  path=data_catalog.page_path(a.get("query"))))
+            continue
+        found.append(Artifact(**{k: v for k, v in a.items() if k not in ("zip", "chat", "version")},
+                              link=app_links.get(a["app"]) if a.get("app") else None,
+                              version=artifact_version(a, data_dir)))
+        ids = data_catalog.datasets_for(a, rows)
+        for dataset in ids:
+            title = f"{a['title']} data" if len(ids) == 1 else f"{a['title']} data: {dataset}"
+            found.append(Artifact(kind="data", title=title, query=dataset, link=data_link, path=data_catalog.page_path(dataset)))
+    return found
+
+
 def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] | None = None) -> TopicsResponse:
     state = read_state(data_dir)
     sort_state_file = data_dir / "sort_state.json"
     sort_state = json.loads(sort_state_file.read_text()) if sort_state_file.is_file() else {}
     if not (data_dir / "topics.json").is_file() or not (data_dir / "conversations.json").is_file():
         return TopicsResponse(topics=[])
-    raw_topics = json.loads((data_dir / "topics.json").read_text())
+    raw_topics = with_fixed_topics(json.loads((data_dir / "topics.json").read_text()))
     conversations = {c["agent_id"]: c for c in json.loads((data_dir / "conversations.json").read_text())}
     topics = []
     for raw in raw_topics:
@@ -137,8 +182,9 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
                     ref = f"{conv['agent_id']}:{i}"
                     first = split_first_message(m["text"]) if m["who"] == "you" else None
                     if first:
-                        items.append(ThreadItem(kind="note", who="you", text="This topic's background went to the assistant with your message.\n\n" + first[0],
-                                                at=m["at"], ref=None, conversation=conv["name"]))
+                        if not first[0].startswith(REMINDER_MARK):  # a reminder is the same rule each time; not shown
+                            items.append(ThreadItem(kind="note", who="you", text="This topic's background went to the assistant with your message.\n\n" + first[0],
+                                                    at=m["at"], ref=None, conversation=conv["name"]))
                         items.append(ThreadItem(kind="message", who="you", text=first[1], at=m["at"], ref=ref,
                                                 conversation=conv["name"]))
                         continue
@@ -148,7 +194,7 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
             spans = [(_parse(msgs[0][1]["at"]), _parse(msgs[-1][1]["at"])) for _, _, msgs in chat_stretches]
             _add_permission_requests(items, chat_stretches[0][1], spans)
             groups.append((max(last for _, last in spans), items))
-        names = {t["id"]: t["name"] for t in raw_topics}
+        names = {t["id"]: topic_name(t) for t in raw_topics}
         for move in state["moves"]:
             if move["from"] == raw["id"] and move["to"] in names:
                 note = ThreadItem(kind="moved", text=f"{names[move['to']]} moved to its own topic", at=move["at"], topic=move["to"])
@@ -165,16 +211,13 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
         thread = [item for _, items in groups for item in items]
         stamps = [t.at for t in thread if t.at]
         delivered = state["artifacts"].get(raw["id"], [])
-        topics.append(Topic(id=raw["id"], name=raw["name"], kind=raw["kind"], prose=state["prose"].get(raw["id"], raw["prose"]),
+        topics.append(Topic(id=raw["id"], name=topic_name(raw), kind=raw["kind"], prose=state["prose"].get(raw["id"], raw["prose"]),
                             talking=bool(busy_chats and ((chat_id and chat_id in busy_chats) or (going and going["chat_id"] in busy_chats))),
                             first_at=min(stamps) if stamps else None, last_at=max(stamps) if stamps else None,
                             thread=thread,
-                            artifacts=[Artifact(**{k: v for k, v in a.items() if k not in ("zip", "chat", "version")},
-                                                link=app_links.get(a["app"]) if a.get("app") else None,
-                                                version=artifact_version(a, data_dir))
-                                       for a in [*delivered, *raw.get("artifacts", [])]]))
+                            artifacts=_artifacts([*delivered, *raw.get("artifacts", [])], app_links, data_dir)))
     ordinary = sorted((t for t in topics if t.kind == "topic"), key=lambda t: t.last_at or "", reverse=True)
-    pinned = [t for kind in ("other", "internal") for t in topics if t.kind == kind]
+    pinned = [t for kind in ("other", "internal", "data") for t in topics if t.kind == kind]
     return TopicsResponse(topics=ordinary + pinned)
 
 

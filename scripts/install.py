@@ -77,6 +77,14 @@ stderr_logfile_backups=3
 """
 
 
+# Context requires the Data app (the all-data-visible skill): the person's data is theirs to read directly, so
+# Context has a Data entry and a data view beside work with data behind it. A copy of that skill ships here.
+DATA_SKILL = "all-data-visible"
+BUNDLED_DATA_SKILL = SKILL_ROOT / "assets" / DATA_SKILL
+# What Context reads from the Data app; an older Data app lacks it.
+DATA_CATALOG_MARK = "def write_catalog("
+
+
 class InstallError(Exception):
     """A step of the install could not be completed."""
 
@@ -259,17 +267,51 @@ def add_routine(workspace: Path) -> bool:
     return True
 
 
+def _data_skill_dir(workspace: Path) -> Path:
+    return workspace / ".agents" / "skills" / DATA_SKILL
+
+
+def _has_catalog(export_py: Path) -> bool:
+    return export_py.is_file() and DATA_CATALOG_MARK in export_py.read_text()
+
+
+def data_app_state(workspace: Path) -> dict:
+    """Whether the Data app Context requires is here and new enough, and whether the skill that installs it is."""
+    skill_export = _data_skill_dir(workspace) / "assets" / "app" / "src" / "workspace_data" / "export.py"
+    app_export = workspace / "system" / "apps" / "workspace_data" / "src" / "workspace_data" / "export.py"
+    return {"skill_current": _has_catalog(skill_export), "app_installed": app_export.is_file(), "app_current": _has_catalog(app_export)}
+
+
+def ensure_data_app(workspace: Path, skip_start: bool) -> dict:
+    """Put the all-data-visible skill in place (from the copy bundled here when the workspace has none, or an older
+    one) and install or update the Data app from it."""
+    state = data_app_state(workspace)
+    report = {"skill_added": False, "app_installed_or_updated": False}
+    if not state["skill_current"]:
+        target = _data_skill_dir(workspace)
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(BUNDLED_DATA_SKILL, target, ignore=shutil.ignore_patterns("__pycache__"))
+        report["skill_added"] = True
+    if not skip_start and not (state["app_installed"] and state["app_current"]):
+        _run(["uv", "run", "--no-sync", f".agents/skills/{DATA_SKILL}/scripts/install.py", "install"], workspace)
+        report["app_installed_or_updated"] = True
+    return report
+
+
 def install(workspace: Path, requested_port: int | None, skip_start: bool) -> dict:
     check_workspace(workspace)
     missing = chat_routes_missing()
     if missing:
         raise InstallError("this workspace's chat app lacks what Context needs: " + ", ".join(missing))
+    data_app = ensure_data_app(workspace, skip_start)
     port = pick_port(workspace, requested_port)
     was_installed = _app_dir(workspace).exists()
     app_dir = copy_app(workspace, port)
     write_conf(workspace, port)
     _data_dir(workspace).mkdir(parents=True, exist_ok=True)
-    report = {"app": APP_NAME, "dir": str(app_dir.relative_to(workspace)), "port": port, "updated": was_installed}
+    report = {"app": APP_NAME, "dir": str(app_dir.relative_to(workspace)), "port": port, "updated": was_installed,
+              "data_app": data_app}
     if not skip_start:
         install_package(workspace)
         start(workspace, port)
@@ -295,6 +337,8 @@ def verify(workspace: Path) -> int:
             failures.append(f"{path}: {e}")
     if not (workspace / "system" / "routines" / f"{ROUTINE}.toml").exists():
         failures.append("the sorting routine is missing")
+    if not data_app_state(workspace)["app_current"]:
+        failures.append("the Data app Context requires is missing or too old; re-run install")
     pytest = [".venv/bin/python", "-m", "pytest", "-q"] if standalone_layout(workspace) else ["uv", "run", "--no-sync", "pytest", "-q"]
     tests = subprocess.run(pytest, cwd=_app_dir(workspace), capture_output=True, text=True)
     if tests.returncode != 0:
@@ -331,6 +375,7 @@ def check(workspace: Path) -> dict:
         "conversations": conversations,
         "messages": messages,
         "first_sort_estimate_usd": round(messages * DOLLARS_PER_MESSAGE, 2),
+        "data_app": data_app_state(workspace),
     }
 
 

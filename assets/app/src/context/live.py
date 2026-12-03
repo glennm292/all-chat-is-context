@@ -24,6 +24,8 @@ CONTEXT_API = os.environ.get("CONTEXT_SELF_API") or f"http://127.0.0.1:{os.envir
 BRIEFING_MARK = "[Context]"
 # Ends the background in a topic conversation's first message; what follows is what the person typed.
 PERSON_SAYS = "\n\n--- The person says:\n"
+# Goes ahead of each later message in a topic whose way of answering must hold on every turn (Data); not shown.
+REMINDER_MARK = "[Context reminder]"
 
 _lock = threading.Lock()
 
@@ -86,11 +88,37 @@ The person sees this conversation beside the topic's main pane, which shows the 
   (kind "skill" takes "skill": "<skill name>"; kind "image" takes "path": "<absolute path of a .png/.jpg/.svg under /home/user/workspace/data>")
 When where the topic stands has changed, rewrite its text (a few short plain paragraphs, the person's words, no headings or lists):
   curl -s -X PUT {CONTEXT_API}/api/topics/{tid}/text -H 'Content-Type: application/json' -d '{{"paragraphs": ["...", "..."]}}'
-Earlier conversations on this topic are in the Context app's data at data/.apps/context/conversations.json if you need them.{_spin_off_note(topic)}"""
+Earlier conversations on this topic are in the Context app's data at data/.apps/context/conversations.json if you need them.{_data_note(topic)}{_spin_off_note(topic)}"""
+
+
+def _show_data(tid: str) -> str:
+    return f"""  curl -s -X POST {CONTEXT_API}/api/topics/{tid}/deliveries -H 'Content-Type: application/json' -d '{{"kind": "data", "title": "<what it shows>", "query": "<DACTAL query>"}}'"""
+
+
+def _data_note(topic: dict) -> str:
+    """Every topic can show the data behind its work; the Data topic is about the person's data itself."""
+    show = _show_data(topic["id"])
+    if topic.get("kind") != "data":
+        return f"""
+
+When the person wants to see data (a project's records, their files, their conversations), show it as a view in the Data app, which they can read and change themselves:
+{show}"""
+    return f"""
+
+This is the Data topic. Its main pane is the Data app: the DACTAL query page over everything this workspace keeps for the person (their conversations and messages, progress steps, files, notes, apps, skills, routines, and every project's data). The data is theirs and they use the page directly; you talk it over with them here.
+
+Answer every question you can with a demonstrated query: a DACTAL query that produces the answer from their data, shown in the main pane as a view of its own, so they see the records behind the answer and can keep exploring from it. For each question:
+1. Write the query. The language is in .agents/skills/all-data-visible/references/dactal-query-language.md; what each dataset holds is in .agents/skills/all-data-visible/references/what-gets-exposed.md; the catalog of datasets is data/.apps/workspace-data/data/datasets.json, and the saved views (good examples) are the "queries" of data/.apps/workspace-data/data/workspace.json (large: read only that part).
+2. Run it against their data before showing it, and fix it until it answers ok with the rows you expect:
+  uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>'
+3. Show it, titled with the question it answers:
+{show}
+4. Answer in a sentence or two of plain words, reading the result off the query, and point to the view for the detail. Never state a number or fact from the data that the view does not show.
+When their data lacks something the answer needs (a figure's type, a date, a category) and you would work it out yourself, do that work in visible data instead of in your head: write what you add as a data file in one of their visible folders (for example data/reference/<subject>-<what>.csv, one row per record, the key that matches their data, and a source column saying where each value came from), rebuild the export (system/apps/workspace_data/.venv/bin/python -m workspace_data.export data/.apps/workspace-data/data/workspace.json; it takes up to a minute), and answer with a query over their data and the added file together. Say in your answer that you added it and where it came from. Never answer from your own knowledge without putting it in the data first; only a question no data operation could answer (an opinion, advice) is answered without a query."""
 
 
 def _spin_off_note(topic: dict) -> str:
-    """Other topics and Internal notes hold small things; a conversation there that grows into its own subject moves out."""
+    """New and other topics and Internal notes hold small things; a conversation there that grows into its own subject moves out."""
     if topic.get("kind", "topic") == "topic":
         return ""
     return f"""
@@ -100,9 +128,19 @@ def _spin_off_note(topic: dict) -> str:
 It answers with the new topic's id. This conversation and what it delivered move there, and from then on use that id instead of "{topic['id']}" for deliveries and the text. Then rewrite "{topic['name']}"'s text without what moved out."""
 
 
+def reminder(topic: dict) -> str | None:
+    """What goes ahead of each later message in this topic's conversation, so a rule holds on every turn and reaches
+    a conversation started before the rule changed; None for a topic that needs none."""
+    if topic.get("kind") != "data":
+        return None
+    return f"""{REMINDER_MARK} You are in the Data topic of the Context app. Answer with a demonstrated query whenever possible, as your first message here says in full: write a DACTAL query that produces the answer from the person's data (.agents/skills/all-data-visible/references/dactal-query-language.md), run it until it answers ok with the rows you expect (uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>'), show it in the main pane titled with the question:
+{_show_data(topic["id"])}
+then answer in a sentence or two read off the result. When their data lacks something the answer needs (a figure's type, a date, a category) and you would work it out yourself, do that work in visible data instead of in your head: write what you add as a data file in one of their visible folders (for example data/reference/<subject>-<what>.csv, one row per record, the key that matches their data, and a source column saying where each value came from), rebuild the export (system/apps/workspace_data/.venv/bin/python -m workspace_data.export data/.apps/workspace-data/data/workspace.json; it takes up to a minute), and answer with a query over their data and the added file together. Say in your answer that you added it and where it came from. Never answer from your own knowledge without putting it in the data first; only a question no data operation could answer (an opinion, advice) is answered without a query."""
+
+
 def split_first_message(text: str) -> tuple[str, str] | None:
-    """A topic conversation's first message as (background, what the person typed), or None for any other message."""
-    if not text.startswith(BRIEFING_MARK) or PERSON_SAYS not in text:
+    """A message carrying Context's background or reminder as (background, what the person typed), or None for any other."""
+    if not (text.startswith(BRIEFING_MARK) or text.startswith(REMINDER_MARK)) or PERSON_SAYS not in text:
         return None
     background, _, said = text.partition(PERSON_SAYS)
     return background, said
@@ -122,7 +160,8 @@ def send(data_dir: Path, topic: dict, text: str, chat_name: str | None = None) -
         chat_id = answer["chat_id"]
         _update(data_dir, lambda s: s["chats"].__setitem__(topic["id"], chat_id))
         return True, chat_id
-    status, answer = _call_chat("POST", f"/api/chats/{chat_id}/message", {"message": text})
+    ahead = reminder(topic)
+    status, answer = _call_chat("POST", f"/api/chats/{chat_id}/message", {"message": ahead + PERSON_SAYS + text if ahead else text})
     if status not in (200, 202):
         return False, answer.get("detail", f"The message could not be sent ({status})")
     return True, chat_id
@@ -173,7 +212,7 @@ class SpinOffError(ValueError):
 
 
 def spin_off(data_dir: Path, topic_id: str, name: str, paragraphs: list[str]) -> str:
-    """Give the conversation going on in Other topics (or Internal notes) a topic of its own; returns the new topic's id.
+    """Give the conversation going on in New and other topics (or Internal notes) a topic of its own; returns the new topic's id.
 
     The conversation, what it delivered and the given text move to the new topic, which the sorter then treats like
     any other (topics.json is otherwise written only by the sorter, which keeps topics added while it ran)."""

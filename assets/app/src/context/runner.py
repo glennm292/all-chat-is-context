@@ -52,7 +52,7 @@ from loguru import logger
 from pydantic import Field
 
 from context import live, workspace_apps
-from context.topics import SkillDoc, TopicsResponse, load_topics, read_skill
+from context.topics import SkillDoc, TopicsResponse, load_topics, read_skill, with_fixed_topics
 
 
 class SayRequest(FrozenModel):
@@ -70,15 +70,16 @@ class DoneResponse(FrozenModel):
 class DeliverRequest(FrozenModel):
     """Something the assistant made, to show in a topic's main pane."""
 
-    kind: str = Field(description="'app', 'skill' or 'image'")
+    kind: str = Field(description="'app', 'skill', 'image' or 'data' (a view of the person's data in the Data app)")
     title: str = Field(description="What to call it")
+    query: str | None = Field(default=None, description="For data: the Data app (DACTAL) query to open it on")
     app: str | None = Field(default=None, description="For an app: its registered name")
     skill: str | None = Field(default=None, description="For a skill: its name under .agents/skills/")
     path: str | None = Field(default=None, description="For an image: its absolute path under /home/user/workspace/data")
 
 
 class SpinOffRequest(FrozenModel):
-    """A conversation in Other topics or Internal notes that has grown into a subject of its own."""
+    """A conversation in New and other topics or Internal notes that has grown into a subject of its own."""
 
     name: str = Field(description="What to call the new topic")
     paragraphs: list[str] = Field(description="Where the subject stands, as the new topic's text")
@@ -231,7 +232,7 @@ def busy_chats() -> set[str]:
 def seeded_topic(topic_id: str) -> dict | None:
     if not (Path(DATA_DIR) / "topics.json").is_file():
         return None
-    return next((t for t in json.loads((Path(DATA_DIR) / "topics.json").read_text()) if t["id"] == topic_id), None)
+    return next((t for t in with_fixed_topics(json.loads((Path(DATA_DIR) / "topics.json").read_text())) if t["id"] == topic_id), None)
 
 
 @app.route("/api/topics/<topic_id>/message", methods=["POST"])
@@ -271,6 +272,8 @@ def deliver(topic_id: str) -> Response:
         artifact["app"] = body.app
     elif body.kind == "skill" and body.skill and (Path(".agents/skills") / body.skill / "SKILL.md").is_file():
         artifact["skill"] = body.skill
+    elif body.kind == "data" and body.query and body.query.strip():
+        artifact["query"] = body.query.strip()
     elif body.kind == "image" and body.path:
         source = Path(body.path).resolve()
         if not source.is_file() or Path("data").resolve() not in source.parents or source.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"):
@@ -280,7 +283,7 @@ def deliver(topic_id: str) -> Response:
         shutil.copyfile(source, target)
         artifact["src"] = f"pictures/{target.name}"
     else:
-        return error_response("An app needs 'app', a skill an installed 'skill', an image a 'path'", 400)
+        return error_response("An app needs 'app', a skill an installed 'skill', an image a 'path', data a 'query'", 400)
     live.add_artifact(Path(DATA_DIR), topic_id, artifact)
     return model_response(DoneResponse(status="ok"), 201)
 
@@ -300,13 +303,13 @@ def rewrite(topic_id: str) -> Response:
 
 @app.route("/api/topics/<topic_id>/spin-off", methods=["POST"])
 def spin_off(topic_id: str) -> Response:
-    """Give a conversation going on in Other topics or Internal notes a topic of its own, with what it delivered."""
+    """Give a conversation going on in New and other topics or Internal notes a topic of its own, with what it delivered."""
     body = parse_request_body(SpinOffRequest)
     topic = seeded_topic(topic_id)
     if topic is None:
         return error_response(f"There is no topic {topic_id}", 404)
     if topic.get("kind", "topic") == "topic":
-        return error_response("Only a conversation in Other topics or Internal notes moves to a topic of its own", 400)
+        return error_response("Only a conversation in New and other topics or Internal notes moves to a topic of its own", 400)
     paragraphs = [p.strip() for p in body.paragraphs if p.strip()]
     if not body.name.strip() or not paragraphs:
         return error_response("The new topic needs a name and some text", 400)

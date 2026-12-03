@@ -73,8 +73,8 @@ def test_chats_go_in_order_of_their_most_recent_message(data_dir: Path) -> None:
     assert [i.text for i in thread if i.kind == "message"][-3:] == ["Freeing memory.", "Memory freed.", "Done."]
 
 
-def test_other_topics_and_internal_notes_come_last_in_that_order(data_dir: Path) -> None:
-    assert [t.id for t in load_topics(data_dir, {}).topics] == ["game", "other", "internal"]
+def test_other_topics_internal_notes_and_data_come_last_in_that_order(data_dir: Path) -> None:
+    assert [t.id for t in load_topics(data_dir, {}).topics] == ["game", "other", "internal", "_data"]
 
 
 def test_a_workspace_with_nothing_sorted_yet_has_no_topics(tmp_path: Path) -> None:
@@ -152,3 +152,11 @@ def test_the_background_of_other_topics_says_how_to_move_out_and_a_real_topic_do
     other = {"id": "other", "name": "Other topics", "kind": "other", "prose": []}
     assert "/api/topics/other/spin-off" in live.briefing(other)
     assert "spin-off" not in live.briefing({**other, "id": "game", "kind": "topic"})
+
+
+def test_the_catch_all_topic_stored_under_its_old_name_shows_its_new_one(tmp_path: Path) -> None:
+    (tmp_path / "conversations.json").write_text("[]")
+    (tmp_path / "topics.json").write_text(json.dumps([
+        {"id": "other", "name": "Other topics", "kind": "other", "prose": [], "artifacts": [], "segments": []},
+        {"id": "internal", "name": "Internal notes", "kind": "internal", "prose": [], "artifacts": [], "segments": []}]))
+    assert [t.name for t in load_topics(tmp_path, {}).topics] == ["New and other topics", "Internal notes", "Data"]

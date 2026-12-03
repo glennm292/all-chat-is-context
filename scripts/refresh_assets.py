@@ -1,4 +1,5 @@
-"""Refresh this skill's copy of the app (assets/app) from a workspace where Context is installed and changed.
+"""Refresh this skill's copy of the app (assets/app), and of the all-data-visible skill it requires
+(assets/all-data-visible), from a workspace where Context is installed and changed.
 
 For the skill's maintainer: run from that workspace's root after changing system/apps/context, before
 publishing a new version. The port the workspace serves on goes back to the placeholder the installer fills in.
@@ -35,6 +36,15 @@ def main() -> None:
             sys.exit(f"Could not put the port placeholder back in {name}")
         path.write_text(text)
     print(f"Refreshed {TARGET} from {source}")
+    # The Data app Context requires travels with it, as the all-data-visible skill that installs it.
+    data_skill = Path.cwd() / ".agents" / "skills" / "all-data-visible"
+    if not data_skill.is_dir():
+        sys.exit(f"No all-data-visible skill at {data_skill}; Context requires it")
+    bundled = SKILL_ROOT / "assets" / "all-data-visible"
+    if bundled.exists():
+        shutil.rmtree(bundled)
+    shutil.copytree(data_skill, bundled, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
+    print(f"Refreshed {bundled} from {data_skill}")
 
 
 if __name__ == "__main__":

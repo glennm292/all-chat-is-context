@@ -37,7 +37,27 @@ implementation consequence worth keeping.
 - **Never undo what the reader did.** Refreshes keep scroll positions. A long message the reader
   opened stays open. Text and delivery updates touch only what changed, so a running app is never
   reloaded.
-- **Two topics every workspace has.** "Other topics" holds small one-off exchanges. A subject that
+- **The data belongs to the person, and they can reach it directly.** Context requires the Data
+  app (the `all-data-visible` skill; a copy is bundled in `assets/all-data-visible` and `install`
+  puts it in place). Two things follow:
+  - **A Data entry**, pinned last in the sidebar under Internal notes. It is not a sorted topic:
+    `topics.with_fixed_topics` adds it (id `_data`, which no slug can be, kind `data`), and the
+    sorter never sees it. Its middle pane is the Data app's query page; its conversation is
+    started like any topic's, and its background (`live._data_note`) has the assistant answer
+    with demonstrated queries wherever possible: write the query, run it against the live export
+    (`all-data-visible`'s `run.py try-query`), show it with the delivery
+    `{"kind": "data", "title", "query"}`, and state only what the view shows. When the
+    data lacks something the answer needs, the assistant adds it as a visible data file (with its
+    source) and rebuilds the export, so the work it would have done in its head is a query too.
+    The rule rides ahead of every later message in the Data conversation (`live.reminder`, marked
+    `[Context reminder]` and left out of the thread), so it holds on every turn and reaches a
+    conversation started before the rule changed.
+  - **A Data view beside work with data behind it.** The Data app writes its catalog
+    (`datasets.json`, one row per dataset with its group) beside its export; `data_catalog`
+    matches an app to the groups `app: <app>` and `project: <app>`, a skill to `skill: <skill>`,
+    and each match follows the work as a view opening on that dataset
+    (`dactal.html?dbname=workspace&query=<dataset>`). Work that keeps no data gets none.
+- **Two topics every workspace has.** "New and other topics" holds small one-off exchanges. A subject that
   comes up there again moves into a topic of its own, and a conversation started there moves out the
   moment it produces something lasting, such as the first working version of an app: its background
   tells the assistant to call the topic's spin-off route, which takes the conversation, what it
@@ -66,8 +86,8 @@ Data lives under `data/.apps/context/`:
    minutes. A conversation nobody but the agent spoke in goes to Internal notes without a model
    call.
 3. Sends the rest to one completion per batch, which splits stretches where the subject changes
-   and files each piece into a topic, a new topic, Other topics or Internal notes. It can also move
-   a recurring subject out of Other topics.
+   and files each piece into a topic, a new topic, New and other topics or Internal notes. It can also move
+   a recurring subject out of New and other topics.
 4. Rewrites every topic that changed, with one completion per topic. The rewrite returns new
    paragraphs, which may link to exact messages (`data-moment`) and other topics (`data-topic`).
    It may also rename the topic and list the workspace apps and skills the topic produced, which

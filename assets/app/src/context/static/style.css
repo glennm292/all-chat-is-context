@@ -93,8 +93,8 @@ button, textarea { font: inherit; }
   .talk { border-left: 0; }
   .context { padding-top: 26px; }
 }
-.topic-link.other:not(.internal) { margin-top: auto; }
-.topic-link.internal { border-top: 0; padding-top: 7px; }
+.topic-link.other:not(.internal):not(.data) { margin-top: auto; }
+.topic-link.internal, .topic-link.data { border-top: 0; padding-top: 7px; }
 .topic-link { transition: background-color 2.5s ease; }
 .topic-link.fresh-row { background: var(--fresh); transition: none; }
 .msg.ai { white-space: normal; }

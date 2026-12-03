@@ -114,7 +114,7 @@ function renderTopics() {
   for (const t of TOPICS) {
     const b = document.createElement("button");
     const unread = isUnread(t);
-    b.className = "topic-link" + (t === current ? " selected" : "") + (t.kind !== "topic" ? " other" : "") + (t.kind === "internal" ? " internal" : "") + (unread ? " unread" : "");
+    b.className = "topic-link" + (t === current ? " selected" : "") + (t.kind !== "topic" ? " other" : "") + (t.kind === "internal" ? " internal" : "") + (t.kind === "data" ? " data" : "") + (unread ? " unread" : "");
     b.dataset.topicId = t.id;
     b.innerHTML = `${unread ? `<span class="unread-dot" title="New messages"></span>` : ""}${escapeHtml(t.name)}<span class="when">${relative(t.last_at)}</span>`;
     b.onclick = () => select(t);
@@ -146,7 +146,7 @@ function renderContext(keep) {
   $("context").innerHTML = `<div class="context-inner" data-topic-id="${t.id}">
     <header class="topic-head">
       <h2 id="topic-name" contenteditable="true" spellcheck="false">${escapeHtml(t.name)}</h2>
-      <div class="since">Since ${since} · ${chats} chat${chats === 1 ? "" : "s"}</div>
+      ${since ? `<div class="since">Since ${since} · ${chats} chat${chats === 1 ? "" : "s"}</div>` : ""}
       <div class="prose ${has ? "folded" : ""}">${t.prose.map((p) => `<p>${p}</p>`).join("")}</div>
       ${has && t.prose.length > 1 ? `<button class="read-more" id="read-more">More about this topic</button>` : ""}
     </header>
@@ -162,7 +162,12 @@ function renderContext(keep) {
   show(keep || t.artifacts[0]);
 }
 
-const KIND_LABEL = { app: "App", skill: "Skill", image: "Picture" };
+const KIND_LABEL = { app: "App", skill: "Skill", image: "Picture", data: "Data" };
+// Where a work product opens in this browser: an app at its own address; a data view at its place in the Data app.
+function placeOf(a) {
+  const base = appAddress(a.link);
+  return base && a.kind === "data" ? base + (a.path || "") : base;
+}
 
 function renderThings() {
   const row = $("things");
@@ -178,7 +183,7 @@ function renderThings() {
     list.append(b);
   }
   row.append(list);
-  const out = appAddress(shown.link) || shown.github || (shown.src && `/media/${shown.src}`);
+  const out = placeOf(shown) || shown.github || (shown.src && `/media/${shown.src}`);
   if (out) {
     const a = Object.assign(document.createElement("a"), {
       className: "open-out", href: out, target: "_blank",
@@ -193,10 +198,14 @@ async function show(a) {
   renderThings();
   const stage = $("stage");
   stage.className = "stage " + a.kind;
-  if (a.kind === "app") {
-    if (!a.link) { stage.innerHTML = `<div class="stage-empty">${escapeHtml(a.title)} isn't running right now.</div>`; return; }
+  if (a.kind === "app" || a.kind === "data") {
+    if (!a.link) {
+      const what = a.kind === "data" ? "The Data app" : escapeHtml(a.title);
+      stage.innerHTML = `<div class="stage-empty">${what} isn't running right now.</div>`;
+      return;
+    }
     stage.innerHTML = "";
-    stage.append(Object.assign(document.createElement("iframe"), { src: appAddress(a.link), title: a.title }));
+    stage.append(Object.assign(document.createElement("iframe"), { src: placeOf(a), title: a.title }));
   } else if (a.kind === "image") {
     stage.innerHTML = `<img alt="${escapeHtml(a.title)}" src="/media/${a.src}${a.version ? `?v=${a.version}` : ""}">`;
   } else if (a.kind === "skill") {

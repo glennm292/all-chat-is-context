@@ -24,7 +24,7 @@ from loguru import logger
 
 from context import live, transcripts, workspace_apps
 from context.claude_p import claude_p_completion
-from context.topics import NOTE_PATTERNS, SKIPPED
+from context.topics import NOTE_PATTERNS, OTHER_NAME, SKIPPED
 
 DATA = transcripts.OUT.parent
 SORT_MODEL = "claude-sonnet-5-5"
@@ -64,7 +64,7 @@ def log(*parts) -> None:
 def starting_topics() -> list[dict]:
     """What a workspace starts with before anything is sorted: the two topics every workspace has."""
     return [
-        {"id": "other", "kind": "other", "name": "Other topics", "segments": [], "prose": [], "artifacts": []},
+        {"id": "other", "kind": "other", "name": OTHER_NAME, "segments": [], "prose": [], "artifacts": []},
         {"id": "internal", "kind": "internal", "name": "Internal notes", "segments": [], "prose": [], "artifacts": []},
     ]
 
@@ -115,7 +115,7 @@ def sort_batch(work: list[dict], topics: list[dict]) -> dict:
         lines.append(f'- id "{t["id"]}": {t["name"]}. {lead[:300]}')
     other = next((t for t in topics if t["id"] == "other"), None)
     if other:
-        lines.append("Pieces already in Other topics: " + "; ".join(s.get("about", "") for s in other["segments"]))
+        lines.append("Pieces already in New and other topics: " + "; ".join(s.get("about", "") for s in other["segments"]))
     lines.append("\nNEW STRETCHES:")
     for n, item in enumerate(work, 1):
         conv = item["conversation"]
@@ -177,7 +177,7 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
             other["segments"] = keep
             by_id[target]["segments"].extend(moved)
             changed |= {"other", target}
-            log(f"moved '{move.get('from_other')}' out of Other topics into {target}")
+            log(f"moved '{move.get('from_other')}' out of New and other topics into {target}")
     for item in work:
         sort_state[item["conversation"]["agent_id"]] = item["from"] + len(item["messages"])
     return changed
@@ -222,7 +222,7 @@ def rewrite(topic: dict, conversations: dict, topics: list[dict]) -> dict | None
     if topic.get("kind") == "internal":
         prompt += "\n\nThis is the Internal notes topic: say briefly what the assistant did on its own and anything that needs the person's attention."
     if topic.get("kind") == "other":
-        prompt += "\n\nThis is Other topics: one short paragraph per small, unrelated exchange."
+        prompt += "\n\nThis is New and other topics: one short paragraph per small, unrelated exchange."
     result = claude_p_completion(prompt, system=WRITE_SYSTEM, model=WRITE_MODEL)
     log(f"rewrote {topic['id']}, ${result.cost_usd:.3f}")
     found = re.search(r"\{.*\}", result.text, re.S)
