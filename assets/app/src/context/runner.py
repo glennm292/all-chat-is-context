@@ -216,6 +216,11 @@ STATIC_TYPES = {"app.js": "text/javascript", "style.css": "text/css"}
 def index() -> Response:
     """The app's page."""
     page = (STATIC_DIR / "index.html").read_text().replace("</body>", SHELL_PAGE_SCRIPT + "</body>")
+    # Each script and stylesheet is asked for by its own modification time, so a page loaded after a
+    # change always runs the new code instead of a copy the browser kept.
+    for name in ("app.js", "style.css"):
+        stamp = int((STATIC_DIR / name).stat().st_mtime)
+        page = page.replace(f'"/static/{name}"', f'"/static/{name}?v={stamp}"')
     return Response(page, mimetype="text/html")
 
 

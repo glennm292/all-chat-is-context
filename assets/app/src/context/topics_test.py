@@ -200,6 +200,7 @@ def test_every_topic_and_the_summaries_are_told_when_to_say_i_we_and_it_seems() 
     for text in (live.briefing(topic), live.reminder(topic)):
         assert 'say "gest", not "I think"' in text and 'say "we"' in text
         assert 'starts with "OK"' in text and "does not; it starts with that instead" in text
+        assert "a small one inline as a markdown table" in text and "shown in the main pane as a data view" in text
     assert 'write "we" for progress that came from the person and the assistant together' in sync.WRITE_SYSTEM
 
 

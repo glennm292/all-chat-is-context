@@ -173,3 +173,9 @@ button, textarea { font: inherit; }
 .doc a { color: var(--accent); }
 
 .typing { margin: 6px 2px; }
+
+.msg .table-wrap { overflow-x: auto; margin: 6px 0; }
+.msg table.md { border-collapse: collapse; font-size: 0.95em; }
+.msg table.md th, .msg table.md td { border-bottom: 1px solid rgba(127,127,127,0.25); padding: 3px 10px 3px 0; text-align: left; vertical-align: top; }
+.msg table.md th { font-weight: 600; }
+.msg ol { padding-left: 1.4em; }

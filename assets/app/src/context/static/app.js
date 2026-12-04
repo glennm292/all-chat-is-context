@@ -44,8 +44,17 @@ function markdown(src) {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   const out = [];
-  let list = null, code = null, para = null;
+  let list = null, ordered = false, code = null, para = null, table = null;
   const flush = () => { if (para) { out.push(`<p>${inline(para.join(" "))}</p>`); para = null; } };
+  const endList = () => { if (list) { out.push(ordered ? `<ol>${list.join("")}</ol>` : `<ul>${list.join("")}</ul>`); list = null; } };
+  const cells = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const endTable = () => {
+    if (!table) return;
+    const [head, ...body] = table.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+    const row = (r, tag) => `<tr>${cells(r).map((c) => `<${tag}>${inline(c)}</${tag}>`).join("")}</tr>`;
+    out.push(`<div class="table-wrap"><table class="md"><thead>${row(head, "th")}</thead><tbody>${body.map((r) => row(r, "td")).join("")}</tbody></table></div>`);
+    table = null;
+  };
   for (const line of src.split("\n")) {
     if (line.startsWith("```")) {
       flush();
@@ -53,16 +62,26 @@ function markdown(src) {
       continue;
     }
     if (code) { code.push(line); continue; }
-    const item = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
-    if (item) { flush(); (list ||= []).push(`<li>${inline(item[1])}</li>`); continue; }
-    if (list) { out.push(`<ul>${list.join("")}</ul>`); list = null; }
+    if (/^\s*\|.*\|\s*$/.test(line)) { flush(); endList(); (table ||= []).push(line); continue; }
+    endTable();
+    const item = line.match(/^\s*([-*]|\d+\.)\s+(.*)/);
+    if (item) {
+      flush();
+      if (list && ordered !== /\d/.test(item[1])) endList();
+      if (!list) { list = []; ordered = /\d/.test(item[1]); }
+      list.push(`<li>${inline(item[2])}</li>`);
+      continue;
+    }
+    if (list && line.trim() && /^\s{2,}/.test(line)) { list[list.length - 1] = list[list.length - 1].replace("</li>", ` ${inline(line.trim())}</li>`); continue; }
+    endList();
     const h = line.match(/^#{1,6}\s+(.*)/);
     if (h) { flush(); out.push(`<p><strong>${inline(h[1])}</strong></p>`); }
     else if (line.trim()) (para ||= []).push(line.trim());
     else flush();
   }
   flush();
-  if (list) out.push(`<ul>${list.join("")}</ul>`);
+  endList();
+  endTable();
   if (code) out.push(`<pre>${escapeHtml(code.join("\n"))}</pre>`);
   return out.join("");
 }
@@ -193,7 +212,11 @@ function renderThings() {
   }
 }
 
+// Which call to show() is the latest: a slow load that a newer one overtook is dropped. (Not the
+// artifact object itself: each refresh hands back a fresh copy of the same artifact.)
+let showing = 0;
 async function show(a) {
+  const mine = ++showing;
   shown = a;
   renderThings();
   const stage = $("stage");
@@ -211,7 +234,7 @@ async function show(a) {
   } else if (a.kind === "skill") {
     stage.innerHTML = `<div class="stage-empty">Loading ${escapeHtml(a.title)}…</div>`;
     const r = await fetch(`/api/skills/${encodeURIComponent(a.skill)}`);
-    if (shown !== a) return;
+    if (mine !== showing) return;
     if (!r.ok) { stage.innerHTML = `<div class="stage-empty">${escapeHtml(a.title)} isn't in this workspace.</div>`; return; }
     const doc = await r.json();
     stage.innerHTML = `<article class="doc"><p class="doc-desc"></p>${markdown(doc.markdown)}</article>`;
@@ -304,7 +327,7 @@ function renderThread() {
   }
   if (current.talking || (pending && pending.topic === current.id)) {
     thread.append(Object.assign(document.createElement("div"), { className: "typing", textContent: "Gesting…",
-      title: "Gest (said \"jest\", from \"guessed\" and \"suggest\"): what the assistant does, drawing inferences from collective human knowledge rather than holding beliefs of its own." }));
+      title: "Gest (said \"jest\", from \"guessed\", \"suggest\" and \"digest\"): what the assistant does, digesting what it has and drawing inferences from collective human knowledge rather than holding beliefs of its own." }));
   }
   // Follow new messages only when the reader was already at the end; otherwise stay exactly where they were.
   thread.scrollTop = fromBottom < 80 || pending ? thread.scrollHeight : keepScroll;
