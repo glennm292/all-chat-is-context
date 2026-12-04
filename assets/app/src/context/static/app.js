@@ -338,6 +338,8 @@ function renderThread() {
 const LONG_MESSAGE = 1400;
 let collapsible = new Set();
 function select(t) {
+  if (current && current.id !== t.id) saveDraft(current.id, say.value);
+  if (!current || current.id !== t.id) say.value = drafts[t.id] || "";
   current = t;
   const messages = t.thread.filter((i) => i.kind === "message");
   collapsible = new Set(messages.slice(0, -1).filter((i) => i.text.length > LONG_MESSAGE).map((i) => i.ref));
@@ -369,6 +371,13 @@ $("context").addEventListener("click", (e) => {
 });
 
 const say = $("say");
+// Each topic keeps its own unsent message, through topic switches and reloads.
+const drafts = JSON.parse(localStorage.getItem("context.drafts") || "{}");
+function saveDraft(topicId, text) {
+  if (text) drafts[topicId] = text; else delete drafts[topicId];
+  localStorage.setItem("context.drafts", JSON.stringify(drafts));
+}
+say.addEventListener("input", () => { if (current) saveDraft(current.id, say.value); });
 let pending = null; // what the person just sent, shown until the conversation has it
 // Long messages the reader has opened stay open, through refreshes and reloads.
 const expanded = new Set(JSON.parse(localStorage.getItem("context.expanded") || "[]"));
@@ -379,6 +388,7 @@ say.addEventListener("keydown", async (e) => {
   const text = say.value.trim();
   const topic = current;
   say.value = "";
+  saveDraft(topic.id, "");
   pending = { topic: topic.id, text };
   renderThread();
   const r = await fetch(`/api/topics/${topic.id}/message`, {
@@ -387,7 +397,8 @@ say.addEventListener("keydown", async (e) => {
   if (!r.ok) {
     const why = (await r.json().catch(() => ({}))).detail || "The message didn't go through";
     pending = null;
-    say.value = text;
+    saveDraft(topic.id, text);
+    if (current.id === topic.id) say.value = text;
     renderThread();
     toast(why);
     return;
