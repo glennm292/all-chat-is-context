@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -185,3 +186,50 @@ def test_a_piece_of_a_topics_own_conversation_filed_elsewhere_shows_only_there(d
         "make the board bigger", "Bigger now.", "and the timer?", "Timer added."]
     assert [i.text for i in by_id["game"].thread if i.kind == "message"][-2:] == [
         "summaries in Context go stale", "Noted for Context."]
+
+
+def test_every_topic_s_conversation_is_told_it_is_the_one_assistant() -> None:
+    topic = {"id": "game", "name": "The game", "kind": "topic", "prose": ["A game."]}
+    for text in (live.briefing(topic), live.reminder(topic)):
+        assert "You are one assistant" in text and "Never send it to another topic's conversation" in text
+    assert "never describe another topic's conversation as another assistant" in sync.WRITE_SYSTEM
+
+
+def test_every_topic_and_the_summaries_are_told_when_to_say_i_we_and_it_seems() -> None:
+    topic = {"id": "game", "name": "The game", "kind": "topic", "prose": ["A game."]}
+    for text in (live.briefing(topic), live.reminder(topic)):
+        assert 'say "gest", not "I think"' in text and 'say "we"' in text
+        assert 'starts with "OK"' in text and "does not; it starts with that instead" in text
+    assert 'write "we" for progress that came from the person and the assistant together' in sync.WRITE_SYSTEM
+
+
+def test_an_idle_conversation_whose_last_reply_was_not_copied_is_caught_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end-of-turn copy can run a moment before the reply is saved; the reply must not wait for the next turn."""
+    monkeypatch.setattr(live, "MNGR_ROOT", tmp_path)
+    monkeypatch.setattr(live, "_last_catch_up", {})
+    home = tmp_path / "agents" / "agent-a"
+    raw = home / "logs" / "claude_transcript" / "events.jsonl"
+    copied = home / "events" / "claude" / "common_transcript" / "events.jsonl"
+    for path in (raw, copied):
+        path.parent.mkdir(parents=True)
+        path.write_text("{}\n")
+    os.utime(copied, (100.0, 100.0))
+    os.utime(raw, (110.0, 110.0))
+    assert live.needs_catch_up("agent-a", now=111.0) is False  # still being written
+    assert live.needs_catch_up("agent-a", now=120.0) is True
+    os.utime(copied, (115.0, 115.0))
+    assert live.needs_catch_up("agent-a", now=120.0) is False  # the copy is current
+
+    (home / "env").write_text("MNGR_HOST_DIR=/hosts/x\nCLAUDE_CONFIG_DIR='/claude'\n")
+    (home / "commands").mkdir()
+    for script in ("stream_transcript.sh", "common_transcript.sh"):
+        (home / "commands" / script).write_text(
+            f'echo "{script} $1 $MNGR_AGENT_STATE_DIR $MNGR_HOST_DIR $CLAUDE_CONFIG_DIR" >> "{tmp_path}/ran"\n')
+    live.catch_up("agent-a")
+    assert (tmp_path / "ran").read_text().splitlines() == [
+        f"stream_transcript.sh --single-pass {home} /hosts/x /claude",
+        f"common_transcript.sh --single-pass {home} /hosts/x /claude"]
+    os.utime(copied, (100.0, 100.0))
+    assert live.needs_catch_up("agent-a", now=120.0) is False  # nothing new since the last try: not again
+    os.utime(raw, (118.0, 118.0))
+    assert live.needs_catch_up("agent-a", now=125.0) is True

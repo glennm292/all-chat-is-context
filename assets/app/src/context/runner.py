@@ -222,7 +222,9 @@ def index() -> Response:
 @app.route("/api/topics")
 def topics() -> Response:
     """Every topic with its current text and the messages that touched it, exactly as exchanged."""
-    return model_response(load_topics(Path(DATA_DIR), app_links(), busy_chats()))
+    busy = busy_chats()
+    live.catch_up_idle(set(live.read_state(Path(DATA_DIR))["chats"].values()), busy)
+    return model_response(load_topics(Path(DATA_DIR), app_links(), busy))
 
 
 def busy_chats() -> set[str]:

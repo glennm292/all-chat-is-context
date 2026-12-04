@@ -57,6 +57,16 @@ implementation consequence worth keeping.
     matches an app to the groups `app: <app>` and `project: <app>`, a skill to `skill: <skill>`,
     and each match follows the work as a view opening on that dataset
     (`dactal.html?dbname=workspace&query=<dataset>`). Work that keeps no data gets none.
+- **One person, one assistant.** Every topic is the same person talking with the same assistant;
+  a message moving from one topic to another is the topics organizing themselves, not one
+  assistant writing to another. Each topic's conversation is told so in its background and in a
+  `[Context reminder]` ahead of every later message (`live.ONE_ASSISTANT`): speak of other topics'
+  work as its own, take up an off-topic request where it was raised, and never forward it to
+  another topic's conversation, since the sorter files it under the right topic (a topic's own
+  conversation keeps its messages unless one is clearly about another subject). The summary
+  writer is told the same. Voice: "I" for actions in work the assistant pursues on its own toward
+  a goal the person set; "gest" (the person's coined word, said "jest"; on trial) for inferences from general knowledge or training, not "I
+  think"; "we" for closely directed work and for progress that came from the two together.
 - **Two topics every workspace has.** "New and other topics" holds small one-off exchanges. A subject that
   comes up there again moves into a topic of its own, and a conversation started there moves out the
   moment it produces something lasting, such as the first working version of an app: its background

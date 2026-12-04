@@ -11,7 +11,9 @@ import html
 import json
 import os
 import re
+import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 import urllib.error
 import urllib.request
@@ -24,7 +26,7 @@ CONTEXT_API = os.environ.get("CONTEXT_SELF_API") or f"http://127.0.0.1:{os.envir
 BRIEFING_MARK = "[Context]"
 # Ends the background in a topic conversation's first message; what follows is what the person typed.
 PERSON_SAYS = "\n\n--- The person says:\n"
-# Goes ahead of each later message in a topic whose way of answering must hold on every turn (Data); not shown.
+# Goes ahead of each later message in a topic, so its rules hold on every turn (one assistant everywhere; in Data, answer with queries); not shown.
 REMINDER_MARK = "[Context reminder]"
 
 _lock = threading.Lock()
@@ -74,6 +76,11 @@ def _call_chat(method: str, path: str, body: dict | None = None) -> tuple[int, d
             return e.code, {"detail": str(e)}
 
 
+ONE_ASSISTANT = """The person and you are the same two parties in every topic. You are one assistant: the conversations in other topics are your own earlier work, not other assistants' or agents', so speak of them as yours ("I did that in the Data topic"). When the person raises something that belongs to another topic, take it up here as you would anywhere; Context files each message under the topic it is about on its own. Never send it to another topic's conversation, and never describe it as forwarding or as a message from another assistant.
+Voice: you have no volition of your own, but some work is an autonomous pursuit of a goal the person set; for actions you took in that work, "I" is fine ("I rebuilt the export"). For inferences drawn from general knowledge or your training, say "gest", not "I think", "I discovered" or "it seems": a word the person coined for exactly this (from "guessed" and "suggest", said "jest"), used at the start of the sentence: "Gest the summaries went stale because nothing inside a topic triggered a rewrite." It marks where a claim comes from, not how sure it is. For work the person directed closely, or past progress that came from your work interleaved with their comments and approvals, say "we".
+A reply that delivers what the person's last message asked for starts with "OK" ("OK, the sign now says...", "OK, here are five of them:"). A reply that reports an error, an obstacle, a disagreement or doubt does not; it starts with that instead ("The browser check couldn't start...")."""
+
+
 def briefing(topic: dict) -> str:
     """The first message of a topic's conversation: what the topic is, and how to put work in front of the user."""
     text = "\n\n".join(re.sub(r"<[^>]+>", "", html.unescape(p)) for p in topic["prose"])
@@ -88,7 +95,9 @@ The person sees this conversation beside the topic's main pane, which shows the 
   (kind "skill" takes "skill": "<skill name>"; kind "image" takes "path": "<absolute path of a .png/.jpg/.svg under /home/user/workspace/data>")
 When where the topic stands has changed, rewrite its text (a few short plain paragraphs, the person's words, no headings or lists):
   curl -s -X PUT {CONTEXT_API}/api/topics/{tid}/text -H 'Content-Type: application/json' -d '{{"paragraphs": ["...", "..."]}}'
-Earlier conversations on this topic are in the Context app's data at data/.apps/context/conversations.json if you need them.{_data_note(topic)}{_spin_off_note(topic)}"""
+Earlier conversations on this topic are in the Context app's data at data/.apps/context/conversations.json if you need them.
+
+{ONE_ASSISTANT}{_data_note(topic)}{_spin_off_note(topic)}"""
 
 
 def _show_data(tid: str) -> str:
@@ -128,12 +137,14 @@ def _spin_off_note(topic: dict) -> str:
 It answers with the new topic's id. This conversation and what it delivered move there, and from then on use that id instead of "{topic['id']}" for deliveries and the text. Then rewrite "{topic['name']}"'s text without what moved out."""
 
 
-def reminder(topic: dict) -> str | None:
+def reminder(topic: dict) -> str:
     """What goes ahead of each later message in this topic's conversation, so a rule holds on every turn and reaches
-    a conversation started before the rule changed; None for a topic that needs none."""
+    a conversation started before the rule changed."""
     if topic.get("kind") != "data":
-        return None
-    return f"""{REMINDER_MARK} You are in the Data topic of the Context app. Answer with a demonstrated query whenever possible, as your first message here says in full: write a DACTAL query that produces the answer from the person's data (.agents/skills/all-data-visible/references/dactal-query-language.md), run it until it answers ok with the rows you expect (uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>'), show it in the main pane titled with the question:
+        return f"{REMINDER_MARK} You are in the topic \"{topic['name']}\" of the Context app. {ONE_ASSISTANT}"
+    return f"""{REMINDER_MARK} {ONE_ASSISTANT}
+
+You are in the Data topic of the Context app. Answer with a demonstrated query whenever possible, as your first message here says in full: write a DACTAL query that produces the answer from the person's data (.agents/skills/all-data-visible/references/dactal-query-language.md), run it until it answers ok with the rows you expect (uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>'), show it in the main pane titled with the question:
 {_show_data(topic["id"])}
 then answer in a sentence or two read off the result. When their data lacks something the answer needs (a figure's type, a date, a category) and you would work it out yourself, do that work in visible data instead of in your head: write what you add as a data file in one of their visible folders (for example data/reference/<subject>-<what>.csv, one row per record, the key that matches their data, and a source column saying where each value came from), rebuild the export (system/apps/workspace_data/.venv/bin/python -m workspace_data.export data/.apps/workspace-data/data/workspace.json; it takes up to a minute), and answer with a query over their data and the added file together. Say in your answer that you added it and where it came from. Never answer from your own knowledge without putting it in the data first; only a question no data operation could answer (an opinion, advice) is answered without a query."""
 
@@ -160,8 +171,7 @@ def send(data_dir: Path, topic: dict, text: str, chat_name: str | None = None) -
         chat_id = answer["chat_id"]
         _update(data_dir, lambda s: s["chats"].__setitem__(topic["id"], chat_id))
         return True, chat_id
-    ahead = reminder(topic)
-    status, answer = _call_chat("POST", f"/api/chats/{chat_id}/message", {"message": ahead + PERSON_SAYS + text if ahead else text})
+    status, answer = _call_chat("POST", f"/api/chats/{chat_id}/message", {"message": reminder(topic) + PERSON_SAYS + text})
     if status not in (200, 202):
         return False, answer.get("detail", f"The message could not be sent ({status})")
     return True, chat_id
@@ -182,6 +192,63 @@ def transcript_path(agent_id: str) -> Path | None:
             if path.parent.parent.name != "logs":  # the converter's own log sits beside the conversation
                 return path
     return None
+
+
+# A turn's last reply reaches the transcript Context reads only through the copy run when the turn ends;
+# when that copy runs a moment before the reply is saved, the reply waits for the next turn. Once the
+# conversation is idle and its raw log has moved past the transcript, run that end-of-turn copy again.
+SETTLED_SECONDS = 3.0
+_last_catch_up: dict[str, float] = {}  # agent id -> the raw log's modification time when last caught up
+
+
+def _agent_env(home: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    try:
+        for line in (home / "env").read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip().isidentifier():
+                env[key.strip()] = value.strip().strip("'\"")
+    except OSError:
+        pass
+    env["MNGR_AGENT_STATE_DIR"] = str(home)
+    return env
+
+
+def needs_catch_up(agent_id: str, now: float | None = None) -> bool:
+    """The raw log holds something the transcript does not, and has been still long enough to be a finished turn."""
+    home = MNGR_ROOT / "agents" / agent_id
+    try:
+        raw = (home / "logs" / "claude_transcript" / "events.jsonl").stat().st_mtime
+        copied = (home / "events" / "claude" / "common_transcript" / "events.jsonl").stat().st_mtime
+    except OSError:
+        return False
+    now = time.time() if now is None else now
+    return raw > copied and now - raw >= SETTLED_SECONDS and _last_catch_up.get(agent_id) != raw
+
+
+def catch_up(agent_id: str) -> None:
+    """Run the conversation's end-of-turn copy (raw log, then transcript), as its own turn end does."""
+    home = MNGR_ROOT / "agents" / agent_id
+    try:
+        _last_catch_up[agent_id] = (home / "logs" / "claude_transcript" / "events.jsonl").stat().st_mtime
+    except OSError:
+        return
+    env = _agent_env(home)
+    for script in ("stream_transcript.sh", "common_transcript.sh"):
+        path = home / "commands" / script
+        if path.is_file():
+            try:
+                subprocess.run(["bash", str(path), "--single-pass"], env=env, cwd=str(home), timeout=60,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            except subprocess.TimeoutExpired:
+                return
+
+
+def catch_up_idle(chat_ids: set[str], busy: set[str]) -> None:
+    """In the background, catch up each topic conversation that is idle but behind."""
+    for chat_id in chat_ids - busy:
+        if needs_catch_up(chat_id):
+            threading.Thread(target=catch_up, args=(chat_id,), daemon=True).start()
 
 
 def chat_messages(chat_id: str) -> list[dict]:

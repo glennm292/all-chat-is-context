@@ -290,7 +290,7 @@ function renderThread() {
       d.dataset.ref = item.ref;
       if (item.who === "you") d.textContent = item.text;
       else d.innerHTML = markdown(item.text);
-      if (item.text.length > 1400 && !expanded.has(item.ref)) {
+      if (collapsible.has(item.ref) && !expanded.has(item.ref)) {
         d.classList.add("long");
         const more = Object.assign(document.createElement("button"), { className: "more", textContent: "Show all" });
         more.onclick = () => { keepOpen(item.ref); d.classList.remove("long"); more.remove(); };
@@ -303,14 +303,21 @@ function renderThread() {
     thread.append(Object.assign(document.createElement("div"), { className: "msg you sending", textContent: pending.text }));
   }
   if (current.talking || (pending && pending.topic === current.id)) {
-    thread.append(Object.assign(document.createElement("div"), { className: "typing", textContent: "Working on it…" }));
+    thread.append(Object.assign(document.createElement("div"), { className: "typing", textContent: "Gesting…",
+      title: "Gest (said \"jest\", from \"guessed\" and \"suggest\"): what the assistant does, drawing inferences from collective human knowledge rather than holding beliefs of its own." }));
   }
   // Follow new messages only when the reader was already at the end; otherwise stay exactly where they were.
   thread.scrollTop = fromBottom < 80 || pending ? thread.scrollHeight : keepScroll;
 }
 
+// Long messages that were already there when the reader came into the topic, except the newest, start
+// collapsed; anything that arrives while they are here shows in full.
+const LONG_MESSAGE = 1400;
+let collapsible = new Set();
 function select(t) {
   current = t;
+  const messages = t.thread.filter((i) => i.kind === "message");
+  collapsible = new Set(messages.slice(0, -1).filter((i) => i.text.length > LONG_MESSAGE).map((i) => i.ref));
   $("bar-title").textContent = t.name;
   appEl.classList.remove("drawer");
   renderTopics();

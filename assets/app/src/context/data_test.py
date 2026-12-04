@@ -96,7 +96,9 @@ def test_each_later_question_in_data_carries_the_rule_and_the_thread_shows_only_
     assert sent[-1]["message"].startswith(live.REMINDER_MARK)
     assert "try-query" in sent[-1]["message"] and sent[-1]["message"].endswith(live.PERSON_SAYS + "which type has most figures?")
     live.send(workspace, {"id": "game", "name": "The game", "kind": "topic", "prose": []}, "hi")
-    assert sent[-1]["message"] == "hi"  # an ordinary topic sends just what was typed
+    assert sent[-1]["message"].startswith(live.REMINDER_MARK)  # every topic: one assistant, not several
+    assert "You are one assistant" in sent[-1]["message"] and "try-query" not in sent[-1]["message"]
+    assert sent[-1]["message"].endswith(live.PERSON_SAYS + "hi")
 
     monkeypatch.setattr(topics_module, "chat_messages", lambda agent_id: [
         {"who": "you", "text": sent[0]["message"], "at": "2020-01-01T10:00:00Z", "event_id": "1"},
