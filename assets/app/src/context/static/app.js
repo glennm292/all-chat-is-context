@@ -139,14 +139,14 @@ function appAddress(link) {
 let renderedTopicId = null;
 function renderContext(keep) {
   const t = current;
-  const chats = new Set(t.thread.filter((i) => i.kind === "divider").map((i) => i.conversation)).size;
+  const conversations = new Set(t.thread.filter((i) => i.kind === "divider").map((i) => i.conversation)).size;
   const since = t.first_at ? new Date(t.first_at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
   const has = t.artifacts.length > 0;
   $("context").classList.toggle("delivering", has);
   $("context").innerHTML = `<div class="context-inner" data-topic-id="${t.id}">
     <header class="topic-head">
       <h2 id="topic-name" contenteditable="true" spellcheck="false">${escapeHtml(t.name)}</h2>
-      ${since ? `<div class="since">Since ${since} · ${chats} chat${chats === 1 ? "" : "s"}</div>` : ""}
+      ${since ? `<div class="since">Since ${since} · ${conversations} conversation${conversations === 1 ? "" : "s"}</div>` : ""}
       <div class="prose ${has ? "folded" : ""}">${t.prose.map((p) => `<p>${p}</p>`).join("")}</div>
       ${has && t.prose.length > 1 ? `<button class="read-more" id="read-more">More about this topic</button>` : ""}
     </header>
@@ -268,7 +268,7 @@ function renderThread() {
       d.innerHTML = `<span class="sep-when"></span><span class="sep-about"></span>`;
       d.querySelector(".sep-when").textContent = dividerDate(item.at);
       d.querySelector(".sep-about").textContent = item.text;
-      d.title = `From the chat "${item.conversation}"`;
+      d.title = `From the conversation "${item.conversation}"`;
     } else if (item.kind === "moved") {
       d.className = "moved";
       d.append(Object.assign(document.createElement("span"), { textContent: item.text }));

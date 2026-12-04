@@ -160,3 +160,28 @@ def test_the_catch_all_topic_stored_under_its_old_name_shows_its_new_one(tmp_pat
         {"id": "other", "name": "Other topics", "kind": "other", "prose": [], "artifacts": [], "segments": []},
         {"id": "internal", "name": "Internal notes", "kind": "internal", "prose": [], "artifacts": [], "segments": []}]))
     assert [t.name for t in load_topics(tmp_path, {}).topics] == ["New and other topics", "Internal notes", "Data"]
+
+
+def test_a_piece_of_a_topics_own_conversation_filed_elsewhere_shows_only_there(data_dir: Path) -> None:
+    transcript = data_dir / "mngr" / "agents" / "agent-s" / "events" / "claude" / "common_transcript"
+    transcript.mkdir(parents=True)
+    said = [("user", "make the board bigger"), ("agent", "Bigger now."), ("user", "summaries in Context go stale"),
+            ("agent", "Noted for Context."), ("user", "and the timer?"), ("agent", "Timer added.")]
+    steps = [{"type": "step", "source": who, "message": text, "timestamp": f"2026-11-05T10:0{n}:00Z"} for n, (who, text) in enumerate(said)]
+    (transcript / "events.jsonl").write_text("\n".join(json.dumps(s) for s in steps))
+    conversations = json.loads((data_dir / "conversations.json").read_text())
+    conversations.append({"agent_id": "agent-s", "name": "Sudoku", "started_by": "user", "chat_id": None,
+                          "messages": [_message("you" if who == "user" else "ai", text, f"2026-11-05T10:0{n}:00Z")
+                                       for n, (who, text) in enumerate(said)]})
+    (data_dir / "conversations.json").write_text(json.dumps(conversations))
+    topics = json.loads((data_dir / "topics.json").read_text())
+    topics.insert(0, {"id": "sudoku", "name": "Sudoku", "kind": "topic", "prose": [], "artifacts": [], "segments": [
+        {"agent_id": "agent-s", "from": 0, "to": 2, "about": "Board"}, {"agent_id": "agent-s", "from": 4, "to": 6, "about": "Timer"}]})
+    topics[1]["segments"].append({"agent_id": "agent-s", "from": 2, "to": 4, "about": "Stale summaries"})
+    (data_dir / "topics.json").write_text(json.dumps(topics))
+    live._update(data_dir, lambda s: s["chats"].__setitem__("sudoku", "agent-s"))
+    by_id = {t.id: t for t in load_topics(data_dir, {}).topics}
+    assert [i.text for i in by_id["sudoku"].thread if i.kind == "message"] == [
+        "make the board bigger", "Bigger now.", "and the timer?", "Timer added."]
+    assert [i.text for i in by_id["game"].thread if i.kind == "message"][-2:] == [
+        "summaries in Context go stale", "Noted for Context."]

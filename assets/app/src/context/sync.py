@@ -24,7 +24,7 @@ from loguru import logger
 
 from context import live, transcripts, workspace_apps
 from context.claude_p import claude_p_completion
-from context.topics import NOTE_PATTERNS, OTHER_NAME, SKIPPED
+from context.topics import DATA_TOPIC, NOTE_PATTERNS, OTHER_NAME, SKIPPED
 
 DATA = transcripts.OUT.parent
 SORT_MODEL = "claude-sonnet-5-5"
@@ -73,18 +73,30 @@ def _typed_by_person(message: dict) -> bool:
     return message["who"] == "you" and not NOTE_PATTERNS.match(message["text"]) and message["text"].strip() not in SKIPPED
 
 
-def pending_work(conversations: list[dict], sort_state: dict, topic_chats: set[str]) -> list[dict]:
-    """Each conversation's messages not yet sorted, as {conversation, from, messages}."""
+def chat_homes(conversations: list[dict], topic_chats: dict[str, str]) -> dict[str, str]:
+    """The topic each topic's own conversation belongs to (agent id -> topic id): the topic Context
+    holds it for, else the topic it was started in."""
+    homes = {conv["agent_id"]: conv["context_topic"] for conv in conversations if conv.get("context_topic")}
+    homes.update({agent: topic for topic, agent in topic_chats.items()})
+    return homes
+
+
+def pending_work(conversations: list[dict], sort_state: dict, homes: dict[str, str]) -> list[dict]:
+    """Each conversation's messages not yet sorted, as {conversation, from, messages, home}.
+
+    A topic's own conversation is sorted too, with its topic as ``home``: what it says stays there
+    unless a piece is clearly about another subject. The Data conversation is never sorted."""
     work = []
     for conv in conversations:
-        if conv["agent_id"] in topic_chats or conv.get("context_topic"):
-            continue  # a topic's own conversation is already in its topic
+        home = homes.get(conv["agent_id"])
+        if home == DATA_TOPIC["id"]:
+            continue
         done = sort_state.get(conv["agent_id"], 0)
         last = datetime.fromisoformat(conv["messages"][-1]["at"].replace("Z", "+00:00")) if conv["messages"] else None
         if last and datetime.now(timezone.utc) - last < QUIET_FOR:
             continue  # still going: sort it once it has settled
         if len(conv["messages"]) > done:
-            work.append({"conversation": conv, "from": done, "messages": conv["messages"][done:]})
+            work.append({"conversation": conv, "from": done, "messages": conv["messages"][done:], "home": home})
     return work
 
 
@@ -120,7 +132,13 @@ def sort_batch(work: list[dict], topics: list[dict]) -> dict:
     for n, item in enumerate(work, 1):
         conv = item["conversation"]
         previous = _last_topic_of(conv["agent_id"], topics)
-        lines.append(f'\n## Stretch {n}: from the chat "{conv["name"]}"' + (f' (earlier parts of this chat went to "{previous}")' if previous else ""))
+        home = item.get("home")
+        if home and home not in ("other", "internal"):
+            note = (f' (this is the topic "{home}"\'s own conversation: put every piece in "{home}", unless a piece is'
+                    f' clearly about a different subject, which goes to the topic it is about)')
+        else:
+            note = f' (earlier parts of this chat went to "{previous}")' if previous else ""
+        lines.append(f'\n## Stretch {n}: from the chat "{conv["name"]}"' + note)
         for k, m in enumerate(item["messages"]):
             who = "PERSON" if _typed_by_person(m) else ("ASSISTANT" if m["who"] == "ai" else "SYSTEM")
             text = " ".join(m["text"].split())[:MESSAGE_CHARS]
@@ -147,7 +165,7 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
     for piece in answer.get("pieces", []):
         item = work[int(piece["stretch"]) - 1]
         topic_id = piece["topic"]
-        previous = _last_topic_of(item["conversation"]["agent_id"], topics)
+        previous = _last_topic_of(item["conversation"]["agent_id"], topics) or item.get("home")
         if topic_id == "new":
             name = (piece.get("new_name") or piece.get("about") or "New topic").strip()
             topic_id = new_by_name.get(name)
@@ -161,6 +179,9 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
                     moves.append({"from": previous, "to": topic_id, "at": item["messages"][int(piece["from"])]["at"]})
         if topic_id not in by_id:
             topic_id = "other"
+        home: str | None = item.get("home")
+        if home is not None and home in by_id and home not in ("other", "internal") and topic_id in ("other", "internal"):
+            topic_id = home  # a topic's own conversation leaves it only for another subject, never for upkeep or one-offs
         start = item["from"] + int(piece["from"])
         end = item["from"] + int(piece["to"]) + 1
         by_id[topic_id]["segments"].append({"agent_id": item["conversation"]["agent_id"], "from": start, "to": end,
@@ -184,13 +205,17 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
 
 
 def internal_only(item: dict) -> bool:
-    """Nobody but the agent ever spoke in the whole conversation (not merely in its newest stretch)."""
+    """Nobody but the agent ever spoke in the whole conversation (not merely in its newest stretch).
+    A topic's own conversation is never that: it stays with its topic."""
+    if item.get("home") not in (None, "other", "internal"):
+        return False
     return not any(_typed_by_person(m) for m in item["conversation"]["messages"])
 
 
 WRITE_SYSTEM = """You write the living text of one topic in a person's workspace: a few short paragraphs saying where the subject stands now, for the person themselves.
 Plain, concrete, in the person's own terms; no headings, lists, greetings or sign-offs; never mention "the topic" or "the text".
-Keep what is still true from the current text, fold in what the new conversation changed, and drop what is no longer true.
+Say what is true now, from the person's side: what they have and how it works for them today. Keep what is still true from the current text, fold in what the conversation changed, and rewrite or drop anything it shows was removed, replaced or abandoned (a feature taken out must not still be described).
+Leave out process detail the person did not ask about: tests and checks and whether they passed, commit ids, branches, merges, workers, file paths, hardening passes.
 You may link a phrase to the exact message it comes from with <a data-moment="REF">phrase</a>, using a REF given beside a message, and to another topic with <a data-topic="ID">phrase</a>. Use links sparingly, where they help the person find the moment. No other markup except <em>.
 Also list which of the workspace's apps and skills (named in the prompt) this topic made or is about, if any; leave out ones merely mentioned in passing.
 Answer with JSON only: {"paragraphs": ["...", "..."], "name": "<the topic's name, changed only if the subject has clearly shifted>", "works": [{"kind": "app" | "skill", "name": "<exact name from the list>"}]}"""
@@ -222,7 +247,8 @@ def rewrite(topic: dict, conversations: dict, topics: list[dict]) -> dict | None
     if topic.get("kind") == "internal":
         prompt += "\n\nThis is the Internal notes topic: say briefly what the assistant did on its own and anything that needs the person's attention."
     if topic.get("kind") == "other":
-        prompt += "\n\nThis is New and other topics: one short paragraph per small, unrelated exchange."
+        prompt += ("\n\nThis is New and other topics: one short paragraph per small, unrelated exchange in the conversation above."
+                   " Drop any paragraph about something not in it: that subject has moved to a topic of its own.")
     result = claude_p_completion(prompt, system=WRITE_SYSTEM, model=WRITE_MODEL)
     log(f"rewrote {topic['id']}, ${result.cost_usd:.3f}")
     found = re.search(r"\{.*\}", result.text, re.S)
@@ -279,7 +305,7 @@ def run(skip_refresh: bool = False, dry_run: bool = False) -> None:
     topics = _read("topics.json", None) or starting_topics()
     sort_state = _read("sort_state.json", {})
     state = live.read_state(DATA)
-    work = pending_work(conversations, sort_state, set(state["chats"].values()))
+    work = pending_work(conversations, sort_state, chat_homes(conversations, state["chats"]))
     log(f"{sum(len(w['messages']) for w in work)} new message(s) in {len(work)} conversation(s)")
     if not work:
         _summary("Nothing new to sort.")

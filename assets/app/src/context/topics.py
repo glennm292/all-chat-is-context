@@ -140,17 +140,17 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
     topics = []
     for raw in raw_topics:
         stretches = []
+        chat_id = state["chats"].get(raw["id"])
         for seg in raw["segments"]:
             conv = conversations.get(seg["agent_id"])
-            if conv is None:
-                continue
+            if conv is None or seg["agent_id"] == chat_id:
+                continue  # the topic's own conversation is shown whole, live, below
             msgs = [
                 (i, m) for i, m in enumerate(conv["messages"])
                 if seg["from"] <= i and (seg["to"] is None or i < seg["to"]) and m["text"].strip() not in SKIPPED
             ]
             if msgs:
                 stretches.append((seg, conv, msgs))
-        chat_id = state["chats"].get(raw["id"])
         going = None if chat_id else continuing_chat(raw, raw_topics, conversations, sort_state)
         if going:
             # The newest part of a chat still on this topic, live, before the sorter has filed it.
@@ -159,7 +159,11 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
             if tail:
                 stretches.append(({"about": ""}, conversations[going["agent_id"]], tail))
         if chat_id:
-            live = [(i, m) for i, m in enumerate(chat_messages(chat_id)) if m["text"].strip() not in SKIPPED]
+            # Pieces the sorter filed under another subject show there instead.
+            elsewhere = {i for other in raw_topics if other["id"] != raw["id"] for seg in other["segments"]
+                         if seg["agent_id"] == chat_id for i in range(seg["from"], seg["to"] if seg["to"] is not None else 10**9)}
+            live = [(i, m) for i, m in enumerate(chat_messages(chat_id))
+                    if m["text"].strip() not in SKIPPED and i not in elsewhere]
             if live:
                 stretches.append(({"about": "In Context"}, {"agent_id": chat_id, "name": f"Context: {raw['name']}"}, live))
         # Each chat stays together, oldest message first within it; the chats themselves go in
