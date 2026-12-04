@@ -256,7 +256,17 @@ _RELOAD_BOOTSTRAP = """<script>(function(){{try{{
 # The workspace contract: report where the page is (minus the one-shot reset flag) so the
 # window reopens on the same query, and open "open ... »" links as workspace windows on the
 # client this page is shown in.
-_WORKSPACE_GLUE = """<script>(function(){
+_WORKSPACE_GLUE = """<style>
+/* The query box takes the width there is, so run and debug stay on its line in a narrow window. */
+.queryinput {display: flex; align-items: flex-start; gap: 4px}
+.queryinput .querylink, .queryinput button {flex: none}
+#dactal {flex: 1 1 auto; width: auto; min-width: 8em; box-sizing: border-box}
+</style><script>(function(){
+  // Shown inside another app's pane (Context names that frame), the page leaves out its banner.
+  if (window.name === 'context-embedded') {
+    var hide = document.createElement('style'); hide.textContent = '.title {display: none} body {margin-top: 2px} #box {margin-top: 0; padding-top: 0}';
+    document.head.appendChild(hide);
+  }
   if (window.parent === window) return;
   var clientId = "";
   function report(){

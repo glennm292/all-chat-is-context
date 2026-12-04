@@ -381,3 +381,22 @@ def test_the_page_reimports_on_a_shape_change_not_on_a_data_change(
     assert "dactal_dsv_" in first
     # ...and with that copy, the engine does not fetch the whole export again.
     assert "window.dactal_datafile_init = function" in first
+
+
+def test_inside_context_the_page_leaves_out_its_banner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Context shows this page in its own pane, in a frame it names; the DACTAL banner only takes room there."""
+    monkeypatch.setattr(runner.collect, "collect_project_renderers", list)
+
+    page = runner.served_dactal_html()
+
+    assert "window.name === 'context-embedded'" in page
+    assert ".title {display: none} body {margin-top: 2px}" in page
+
+
+def test_the_query_box_takes_the_width_there_is_beside_its_buttons(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runner.collect, "collect_project_renderers", list)
+
+    page = runner.served_dactal_html()
+
+    assert ".queryinput {display: flex" in page
+    assert "#dactal {flex: 1 1 auto; width: auto" in page

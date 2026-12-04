@@ -228,7 +228,8 @@ async function show(a) {
       return;
     }
     stage.innerHTML = "";
-    stage.append(Object.assign(document.createElement("iframe"), { src: placeOf(a), title: a.title }));
+    // The Data page, named so it knows it sits inside Context and leaves out its own banner.
+    stage.append(Object.assign(document.createElement("iframe"), { src: placeOf(a), title: a.title, name: a.kind === "data" ? "context-embedded" : "" }));
   } else if (a.kind === "image") {
     stage.innerHTML = `<img alt="${escapeHtml(a.title)}" src="/media/${a.src}${a.version ? `?v=${a.version}` : ""}">`;
   } else if (a.kind === "skill") {
