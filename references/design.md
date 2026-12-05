@@ -108,6 +108,14 @@ Data lives under `data/.apps/context/`:
    It may also rename the topic and list the workspace apps and skills the topic produced, which
    join its middle pane.
 
+**Regenerating** (`python -m context.sync --regenerate`): keeps a copy of `topics.json`,
+`sort_state.json` and `live.json` under `backups/<time>/`, then sorts the whole history from scratch
+as above. Each old topic is matched to the new topic holding most of its messages; the new topic takes
+the old one's id and name (the one it holds most of, when several match), and the others' work,
+pictures and conversation join it, their ids kept as aliases in `live.json` that the app's topic
+routes resolve. An old topic matching nothing stays as it was. `--undo-regenerate` copies the latest
+backup back. Sorting and regenerating hold `sync.lock`, so the routine skips while a regenerate runs.
+
 Cost, measured on a real workspace: about $0.001 per message for the first full sort, then
 cents per run when something changed, and nothing when nothing did.
 

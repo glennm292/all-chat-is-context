@@ -206,3 +206,11 @@ def test_new_topics_about_the_same_app_are_folded_together(monkeypatch: pytest.M
 def test_no_new_topics_means_no_duplicate_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sync, "claude_p_completion", lambda *a, **kw: pytest.fail("no check needed"))
     assert sync.merge_duplicates(_topics(), set(), []) == set()
+
+
+def test_saving_keeps_topics_made_meanwhile_but_not_ones_a_regenerate_folded_away(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sync, "DATA", tmp_path)
+    (tmp_path / "topics.json").write_text(json.dumps([{"id": "spun-off"}, {"id": "folded"}, {"id": "game"}]))
+    topics = [{"id": "game"}]
+    sync._save_topics(topics, frozenset({"folded"}))
+    assert [t["id"] for t in json.loads((tmp_path / "topics.json").read_text())] == ["spun-off", "game"]

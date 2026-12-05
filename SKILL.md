@@ -115,7 +115,8 @@ Tell the user, in plain terms:
 ## Updating
 
 Run `install` again with a newer copy of this skill. It replaces the app's code and keeps its
-port, its data and its routine.
+port, its data and its routine. If the workspace's topics came from a version before v1.14 and one
+app is split across several topics, offer to regenerate them (below).
 
 ## Things to know
 
@@ -125,5 +126,12 @@ port, its data and its routine.
   "Context: <topic>".
 - **Excluding conversations.** To keep a conversation out for good, add its agent id to
   `data/.apps/context/excluded.json`, for example a test that spoke in the person's name.
+- **Regenerating topics.** When the person asks for the topics to be redone (say one app is split
+  across several), run, in the background since it takes some minutes:
+  `uv run --no-sync --project system/apps/context python -m context.sync --regenerate`.
+  It keeps a copy under `data/.apps/context/backups/`, re-sorts every conversation from scratch,
+  and folds duplicates together. Each new topic keeps the name, conversation, work and pictures of
+  the old topic it holds most of, and a folded topic's old address leads to the topic it joined.
+  `--undo-regenerate` puts the last copy back. It costs about the same as the first sort.
 - **Testing.** Never test talking in place in a real topic. `references/design.md` gives the
   scratch-copy recipe.

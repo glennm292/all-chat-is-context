@@ -12,6 +12,8 @@ under different names) and folded together; then each changed topic gets its tex
 """
 
 import argparse
+import contextlib
+import fcntl
 import html
 import json
 import os
@@ -23,7 +25,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from context import live, transcripts, workspace_apps
+from context import live, regenerate, transcripts, workspace_apps
 from context.claude_p import claude_p_completion
 from context.topics import DATA_TOPIC, NOTE_PATTERNS, OTHER_NAME, SKIPPED
 
@@ -40,9 +42,10 @@ def _read(name: str, default):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def _save_topics(topics: list[dict]) -> None:
-    """Write the topics, keeping any a topic's conversation gave itself while this run was sorting (live.spin_off)."""
-    known = {t["id"] for t in topics}
+def _save_topics(topics: list[dict], gone: frozenset[str] = frozenset()) -> None:
+    """Write the topics, keeping any a topic's conversation gave itself while this run was sorting (live.spin_off),
+    but not the ones in ``gone`` (topics a regenerate folded into others)."""
+    known = {t["id"] for t in topics} | gone
     added = [t for t in _read("topics.json", []) if t["id"] not in known]
     _write("topics.json", added + topics)
     topics[:0] = added
@@ -228,7 +231,7 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
 
 MERGE_SYSTEM = """You check a person's topics for duplicates. Each topic gathers conversations with their AI assistant about one subject.
 Some topics were just made (marked NEW). Find each NEW topic that is really about the same subject as another topic: above all, the same app, skill or project under different wording (building it, fixing it, restyling it, publishing it are all the same subject).
-Merge only true duplicates; two different apps stay apart even when they look alike. Merge a NEW topic into the older topic when there is one, else into the NEW topic holding the most.
+Merge only true duplicates, judged by what their pieces are about, never by a shared word in the names: a skill that sets how the assistant writes (\"system-voice\") and an app for talking to the workspace aloud (\"voice control\") are different subjects. Two different apps stay apart even when they look alike. Merge a NEW topic into the older topic when there is one, else into the NEW topic holding the most.
 Answer with JSON only: {"merge": [{"from": "<id of a NEW topic>", "into": "<topic id>"}]}"""
 
 
@@ -377,20 +380,48 @@ def clean_paragraph(text: str) -> str:
     return re.sub(r"&lt;(/?em)&gt;", r"<\1>", safe)
 
 
-def run(skip_refresh: bool = False, dry_run: bool = False) -> None:
+@contextlib.contextmanager
+def _sorting_lock(wait: bool):
+    """One sorting run at a time: the scheduled run skips while another holds it; a regenerate waits for it."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    with open(DATA / "sync.lock", "w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def run(skip_refresh: bool = False, dry_run: bool = False, regenerating: bool = False) -> None:
+    with _sorting_lock(wait=regenerating) as got:
+        if not got:
+            _summary("Another sorting run is going; skipped.")
+            return
+        _run(skip_refresh, dry_run, regenerating)
+
+
+def _run(skip_refresh: bool, dry_run: bool, regenerating: bool) -> None:
     if not skip_refresh:
         transcripts.main()
     conversations = _read("conversations.json", [])
     topics = _read("topics.json", None) or starting_topics()
     sort_state = _read("sort_state.json", {})
     state = live.read_state(DATA)
-    work = pending_work(conversations, sort_state, chat_homes(conversations, state["chats"]))
+    homes = chat_homes(conversations, state["chats"])
+    old_topics: list[dict] = []
+    if regenerating:
+        log(f"kept a copy in {regenerate.backup(DATA)}")
+        old_topics, topics, sort_state = topics, starting_topics(), {}
+        homes = {agent: tid for agent, tid in homes.items() if tid == DATA_TOPIC["id"]}  # old topic ids mean nothing yet
+    work = pending_work(conversations, sort_state, homes)
     log(f"{sum(len(w['messages']) for w in work)} new message(s) in {len(work)} conversation(s)")
     if not work:
         _summary("Nothing new to sort.")
         return
     by_id = {t["id"]: t for t in topics}
     known = set(by_id)
+    gone: frozenset[str] = frozenset()
     changed: set[str] = set()
     moves: list[dict] = []
 
@@ -420,7 +451,15 @@ def run(skip_refresh: bool = False, dry_run: bool = False) -> None:
     created = {t["id"] for t in topics} - known
     changed |= merge_duplicates(topics, created, moves)
     changed &= {t["id"] for t in topics}
-    _save_topics(topics)
+    if regenerating:
+        lengths = {c["agent_id"]: len(c["messages"]) for c in conversations}
+        carried: list[dict] = []
+        live._update(DATA, lambda s: carried.extend(regenerate.carry_over(old_topics, topics, lengths, s)))
+        topics = carried
+        gone = frozenset(t["id"] for t in old_topics) - {t["id"] for t in topics}
+        changed = {t["id"] for t in topics if t["segments"]}
+        moves = []  # the old topics' notes of where conversations went are kept, carried over above
+    _save_topics(topics, gone)
     _write("sort_state.json", sort_state)
     for move in moves:
         live.record_move(DATA, move["from"], move["to"], move["at"])
@@ -438,14 +477,15 @@ def run(skip_refresh: bool = False, dry_run: bool = False) -> None:
         if answer.get("name") and topic.get("kind", "topic") == "topic" and answer["name"].strip() != topic["name"]:
             log(f"renamed {topic['name']!r} -> {answer['name'].strip()!r}")
             topic["name"] = answer["name"].strip()
-    _save_topics(topics)
+    _save_topics(topics, gone)
     log("done:", ", ".join(sorted(changed)))
     names = [next(t["name"] for t in topics if t["id"] == tid) for tid in sorted(changed)]
     _summary("Updated " + ", ".join(names) + ".")
 
 
 def _summary(text: str) -> None:
-    """The one line the Routines app shows for this run."""
+    """The one line the Routines app shows for this run (and the log, for a run by hand)."""
+    logger.info(text)
     run_dir = os.environ.get("ROUTINES_RUN_DIR")
     if run_dir:
         Path(run_dir, "result.json").write_text(json.dumps({"summary": text}))
@@ -456,7 +496,15 @@ def main() -> None:
     parser.add_argument("--skip-refresh", action="store_true", help="sort what conversations.json already holds")
     parser.add_argument("--dry-run", action="store_true", help="print the first sorting answer and change nothing")
     parser.add_argument("--init", action="store_true", help="mark everything in conversations.json as sorted already")
+    parser.add_argument("--regenerate", action="store_true",
+                        help="re-sort the whole history into fresh topics, carrying over what the old topics hold (keeps a copy first)")
+    parser.add_argument("--undo-regenerate", action="store_true", help="put back the copy the last regenerate kept")
     args = parser.parse_args()
+    if args.undo_regenerate:
+        with _sorting_lock(wait=True):
+            folder = regenerate.undo(DATA)
+        _summary(f"Put back the topics as they were before {folder.name}." if folder else "No regenerate to undo.")
+        return
     if args.init:
         if (DATA / "sort_state.json").exists():
             sys.exit("Already started; refusing to reset what has been sorted.")
@@ -471,7 +519,7 @@ def main() -> None:
         _write("topics.json", topics)
         _write("sort_state.json", lengths)
         return
-    run(skip_refresh=args.skip_refresh, dry_run=args.dry_run)
+    run(skip_refresh=args.skip_refresh, dry_run=args.dry_run, regenerating=args.regenerate)
 
 
 if __name__ == "__main__":

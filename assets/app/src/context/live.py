@@ -45,6 +45,11 @@ def read_state(data_dir: Path) -> dict:
     return state
 
 
+def resolve(data_dir: Path, topic_id: str) -> str:
+    """The topic an id names now: a topic folded into another by a regenerate answers to its old id too."""
+    return read_state(data_dir).get("aliases", {}).get(topic_id, topic_id)
+
+
 def record_move(data_dir: Path, from_topic: str, to_topic: str, at: str) -> None:
     """Note in the old topic's thread that a conversation went on to a new topic, at the moment it did."""
     _update(data_dir, lambda s: s["moves"].append({"from": from_topic, "to": to_topic, "at": at}))
@@ -97,6 +102,7 @@ The person sees this conversation beside the topic's main pane, which shows the 
 When where the topic stands has changed, rewrite its text (a few short plain paragraphs, the person's words, no headings or lists):
   curl -s -X PUT {CONTEXT_API}/api/topics/{tid}/text -H 'Content-Type: application/json' -d '{{"paragraphs": ["...", "..."]}}'
 Earlier conversations on this topic are in the Context app's data at data/.apps/context/conversations.json if you need them.
+If the person asks for all the topics to be regenerated (re-sorted from scratch, say because one app is split across several topics), run this from the repo root, in the background since it takes some minutes: `uv run --no-sync --project system/apps/context python -m context.sync --regenerate`. It keeps a copy first, and each topic keeps its conversation, work and pictures in the topic it becomes; `--undo-regenerate` puts the old topics back.
 
 {ONE_ASSISTANT}{_data_note(topic)}{_spin_off_note(topic)}"""
 

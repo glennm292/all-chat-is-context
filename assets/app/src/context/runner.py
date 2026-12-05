@@ -237,14 +237,17 @@ def busy_chats() -> set[str]:
 
 
 def seeded_topic(topic_id: str) -> dict | None:
+    """The topic with this id, or the one it was folded into by a regenerate."""
     if not (Path(DATA_DIR) / "topics.json").is_file():
         return None
+    topic_id = live.resolve(Path(DATA_DIR), topic_id)
     return next((t for t in with_fixed_topics(json.loads((Path(DATA_DIR) / "topics.json").read_text())) if t["id"] == topic_id), None)
 
 
 @app.route("/api/topics/<topic_id>/message", methods=["POST"])
 def say(topic_id: str) -> Response:
     """Send what the person typed into the topic's own conversation with the assistant, starting it if needed."""
+    topic_id = live.resolve(Path(DATA_DIR), topic_id)
     body = parse_request_body(SayRequest)
     topic = seeded_topic(topic_id)
     if topic is None:
@@ -271,6 +274,7 @@ def say(topic_id: str) -> Response:
 @app.route("/api/topics/<topic_id>/deliveries", methods=["POST"])
 def deliver(topic_id: str) -> Response:
     """Put something the assistant made in front of the person, in the topic's main pane."""
+    topic_id = live.resolve(Path(DATA_DIR), topic_id)
     body = parse_request_body(DeliverRequest)
     if seeded_topic(topic_id) is None:
         return error_response(f"There is no topic {topic_id}", 404)
@@ -298,6 +302,7 @@ def deliver(topic_id: str) -> Response:
 @app.route("/api/topics/<topic_id>/text", methods=["PUT"])
 def rewrite(topic_id: str) -> Response:
     """Replace the topic's text with where it stands now."""
+    topic_id = live.resolve(Path(DATA_DIR), topic_id)
     body = parse_request_body(TextRequest)
     if seeded_topic(topic_id) is None:
         return error_response(f"There is no topic {topic_id}", 404)
@@ -311,6 +316,7 @@ def rewrite(topic_id: str) -> Response:
 @app.route("/api/topics/<topic_id>/spin-off", methods=["POST"])
 def spin_off(topic_id: str) -> Response:
     """Give a conversation going on in New and other topics or Internal notes a topic of its own, with what it delivered."""
+    topic_id = live.resolve(Path(DATA_DIR), topic_id)
     body = parse_request_body(SpinOffRequest)
     topic = seeded_topic(topic_id)
     if topic is None:
