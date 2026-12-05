@@ -7,7 +7,8 @@ Run as `uv run --no-sync --project system/apps/context python -m context.sync` f
   live.json        each topic's current text (written here and by the assistant in a topic)
 
 A conversation nobody but the agent spoke in goes to Internal notes without asking Claude. Everything else is
-sorted by one completion per run, then each changed topic gets its text rewritten by one completion each.
+sorted in rounds of one completion each; topics made in the run are then checked once for duplicates (the same app
+under different names) and folded together; then each changed topic gets its text rewritten by one completion each.
 """
 
 import argparse
@@ -112,6 +113,8 @@ def _last_topic_of(agent_id: str, topics: list[dict]) -> str | None:
 SORT_SYSTEM = """You sort a person's conversations with their AI assistant into topics: the subjects they keep coming back to.
 You are given the existing topics and some new stretches of conversation. Split each stretch where its subject changes, and put each piece in the topic it belongs to.
 - Prefer an existing topic when the piece is about the same subject, even loosely.
+- Each app, skill or project the person builds is ONE topic: making it, fixing it, restyling it, adding to it, testing and publishing it all go there. A different wording for the same app ("the recipe app", "meal planner fixes", "publishing the planner") is the same topic. Use the workspace's app list to tell which app a piece is about.
+- Before choosing "new", check every existing topic by its name and the pieces it already holds, including topics made earlier in this same sorting run. Within one answer, give every piece about the same new subject exactly the same new_name.
 - Use "other" for a short one-off exchange that fits no topic.
 - Use "internal" for messages where only the assistant or automated systems speak (background work, failed starts), and for workspace updates and other upkeep the assistant runs even when the person approved a step of it.
 - Start a new topic only for a substantial subject not covered by any topic, or for a subject that has now come up again after sitting in "other".
@@ -120,11 +123,29 @@ Answer with JSON only, no prose: {"pieces": [{"stretch": <stretch number>, "from
 Cover every message of every stretch exactly once, in order."""
 
 
+TOPIC_ABOUTS = 8  # how many of a topic's latest pieces the sorter is shown, to tell what the topic covers
+
+
+def _describe(topic: dict) -> str:
+    """One line telling the sorter what a topic covers: its name, the start of its text, and what its latest
+    pieces were about (a topic made earlier in the same run has no text yet, only those)."""
+    lead = re.sub(r"<[^>]+>", "", html.unescape(live_prose(topic)[0])) if live_prose(topic) else ""
+    line = f'- id "{topic["id"]}": {topic["name"]}. {lead[:300]}'
+    if topic.get("kind", "topic") == "topic":
+        abouts = list(dict.fromkeys(s.get("about", "") for s in reversed(topic["segments"]) if s.get("about")))
+        if abouts:
+            line += " Holds: " + "; ".join(abouts[:TOPIC_ABOUTS])
+    return line
+
+
 def sort_batch(work: list[dict], topics: list[dict]) -> dict:
-    lines = ["EXISTING TOPICS:"]
+    apps, _ = workspace_works()
+    lines = []
+    if apps:
+        lines.append("THE WORKSPACE'S APPS: " + "; ".join(f"{d} ({n})" for n, d in apps.items() if n != "context"))
+    lines.append("EXISTING TOPICS:")
     for t in topics:
-        lead = re.sub(r"<[^>]+>", "", html.unescape(live_prose(t)[0])) if live_prose(t) else ""
-        lines.append(f'- id "{t["id"]}": {t["name"]}. {lead[:300]}')
+        lines.append(_describe(t))
     other = next((t for t in topics if t["id"] == "other"), None)
     if other:
         lines.append("Pieces already in New and other topics: " + "; ".join(s.get("about", "") for s in other["segments"]))
@@ -168,12 +189,13 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
         previous = _last_topic_of(item["conversation"]["agent_id"], topics) or item.get("home")
         if topic_id == "new":
             name = (piece.get("new_name") or piece.get("about") or "New topic").strip()
-            topic_id = new_by_name.get(name)
+            topic_id = new_by_name.get(name.lower()) or next(
+                (t["id"] for t in topics if t.get("kind", "topic") == "topic" and t["name"].lower() == name.lower()), None)
             if topic_id is None:
                 topic_id = live.slug(name, set(by_id))
                 by_id[topic_id] = {"id": topic_id, "name": name, "kind": "topic", "segments": [], "prose": [], "artifacts": []}
                 topics.insert(0, by_id[topic_id])
-                new_by_name[name] = topic_id
+                new_by_name[name.lower()] = topic_id
                 log(f"new topic: {name}")
                 if previous and previous != topic_id and moves is not None:  # it was going on elsewhere: say where it went
                     moves.append({"from": previous, "to": topic_id, "at": item["messages"][int(piece["from"])]["at"]})
@@ -188,7 +210,7 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
                                              "about": piece.get("about", "")})
         changed.add(topic_id)
     for move in answer.get("promote", []):
-        target = new_by_name.get(move.get("to_topic"), move.get("to_topic"))
+        target = new_by_name.get(str(move.get("to_topic", "")).lower(), move.get("to_topic"))
         other = by_id.get("other")
         if not other or target not in by_id or target == "other":
             continue
@@ -202,6 +224,61 @@ def apply_sorting(work: list[dict], answer: dict, topics: list[dict], sort_state
     for item in work:
         sort_state[item["conversation"]["agent_id"]] = item["from"] + len(item["messages"])
     return changed
+
+
+MERGE_SYSTEM = """You check a person's topics for duplicates. Each topic gathers conversations with their AI assistant about one subject.
+Some topics were just made (marked NEW). Find each NEW topic that is really about the same subject as another topic: above all, the same app, skill or project under different wording (building it, fixing it, restyling it, publishing it are all the same subject).
+Merge only true duplicates; two different apps stay apart even when they look alike. Merge a NEW topic into the older topic when there is one, else into the NEW topic holding the most.
+Answer with JSON only: {"merge": [{"from": "<id of a NEW topic>", "into": "<topic id>"}]}"""
+
+
+def merge_duplicates(topics: list[dict], created: set[str], moves: list[dict]) -> set[str]:
+    """Fold topics made in this run into the topic they duplicate; returns the ids that gained pieces.
+
+    Only a topic made in this run can be folded away: the person has never seen it, so nothing they know of
+    disappears. Its pieces join the other topic, and any move that pointed at it points there instead."""
+    candidates = [t for t in topics if t["id"] in created]
+    if not candidates:
+        return set()
+    apps, _ = workspace_works()
+    lines = []
+    if apps:
+        lines.append("THE WORKSPACE'S APPS: " + "; ".join(f"{d} ({n})" for n, d in apps.items() if n != "context"))
+    lines.append("TOPICS:")
+    for t in topics:
+        if t.get("kind", "topic") == "topic":
+            lines.append(_describe(t) + (" [NEW]" if t["id"] in created else ""))
+    result = claude_p_completion("\n".join(lines), system=MERGE_SYSTEM, model=SORT_MODEL)
+    log(f"checked {len(candidates)} new topic(s) for duplicates, ${result.cost_usd:.3f}")
+    found = re.search(r"\{.*\}", result.text, re.S)
+    if not found:
+        return set()
+    by_id = {t["id"]: t for t in topics}
+    into: dict[str, str] = {}
+    for pair in json.loads(found.group(0)).get("merge", []):
+        source, target = pair.get("from"), pair.get("into")
+        if source in created and target in by_id and target != source and by_id[target].get("kind", "topic") == "topic":
+            into[source] = target
+    def final(tid: str) -> str:
+        seen = {tid}
+        while tid in into and into[tid] not in seen:
+            tid = into[tid]
+            seen.add(tid)
+        return tid
+    changed: set[str] = set()
+    for source in into:
+        target = final(source)
+        if target == source:
+            continue
+        by_id[target]["segments"].extend(by_id[source]["segments"])
+        topics.remove(by_id[source])
+        changed.add(target)
+        log(f"merged {by_id[source]['name']!r} into {by_id[target]['name']!r}")
+    gone = {source for source in into if final(source) != source}
+    for move in moves:
+        move["from"], move["to"] = final(move["from"]), final(move["to"])
+    moves[:] = [m for m in moves if m["from"] != m["to"]]
+    return changed - gone
 
 
 def internal_only(item: dict) -> bool:
@@ -313,6 +390,7 @@ def run(skip_refresh: bool = False, dry_run: bool = False) -> None:
         _summary("Nothing new to sort.")
         return
     by_id = {t["id"]: t for t in topics}
+    known = set(by_id)
     changed: set[str] = set()
     moves: list[dict] = []
 
@@ -339,6 +417,9 @@ def run(skip_refresh: bool = False, dry_run: bool = False) -> None:
             return
         changed |= apply_sorting(batch, answer, topics, sort_state, moves)
 
+    created = {t["id"] for t in topics} - known
+    changed |= merge_duplicates(topics, created, moves)
+    changed &= {t["id"] for t in topics}
     _save_topics(topics)
     _write("sort_state.json", sort_state)
     for move in moves:

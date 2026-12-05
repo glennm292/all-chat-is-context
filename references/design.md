@@ -97,8 +97,13 @@ Data lives under `data/.apps/context/`:
    call.
 3. Sends the rest to one completion per batch, which splits stretches where the subject changes
    and files each piece into a topic, a new topic, New and other topics or Internal notes. It can also move
-   a recurring subject out of New and other topics.
-4. Rewrites every topic that changed, with one completion per topic. The rewrite returns new
+   a recurring subject out of New and other topics. Each app, skill or project is one topic: the
+   sorter is told the workspace's apps and what every topic already holds (a topic made in an
+   earlier batch of the same run has no text yet), and a new topic named like an existing one joins it.
+4. If the run made new topics, one more completion checks them for duplicates (the same app under
+   different names) and folds each into the topic it duplicates. Only topics made in that run are
+   folded away, so nothing the person has seen disappears.
+5. Rewrites every topic that changed, with one completion per topic. The rewrite returns new
    paragraphs, which may link to exact messages (`data-moment`) and other topics (`data-topic`).
    It may also rename the topic and list the workspace apps and skills the topic produced, which
    join its middle pane.

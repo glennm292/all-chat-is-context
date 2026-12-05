@@ -158,3 +158,51 @@ def test_a_topics_own_conversation_leaves_it_only_for_another_subject() -> None:
     assert [(s["from"], s["to"]) for s in by_id["game"]["segments"]] == [(0, 1), (1, 2)]
     assert by_id["internal"]["segments"] == [] and by_id["other"]["segments"] == []
     assert [(s["from"], s["to"]) for s in by_id["context"]["segments"]] == [(2, 4)]
+
+
+def test_the_sorter_sees_the_apps_and_what_each_topic_already_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr(sync, "claude_p_completion", lambda prompt, **kw: (sent.append(prompt), FakeResult('{"pieces": []}'))[1])
+    monkeypatch.setattr(sync, "live_prose", lambda topic: [])
+    monkeypatch.setattr(sync, "workspace_works", lambda: ({"recipes": "Recipe Box"}, []))
+    topics = _topics()
+    topics[0]["segments"] = [{"agent_id": "a", "from": 0, "to": 3, "about": "building the game board"}]
+    conv = _conv("c", ("you", "make the board bigger"))
+    sync.sort_batch([{"conversation": conv, "from": 0, "messages": conv["messages"]}], topics)
+    assert "THE WORKSPACE'S APPS: Recipe Box (recipes)" in sent[0]
+    assert '- id "game": The game.  Holds: building the game board' in sent[0]
+    assert "Each app, skill or project the person builds is ONE topic" in sync.SORT_SYSTEM
+
+
+def test_a_new_topic_named_like_an_existing_one_joins_it() -> None:
+    topics = _topics()
+    conv = _conv("c", ("you", "fix the game"))
+    work = [{"conversation": conv, "from": 0, "messages": conv["messages"]}]
+    answer = {"pieces": [{"stretch": 1, "from": 0, "to": 0, "topic": "new", "new_name": "the game", "about": "fixes"}]}
+    assert sync.apply_sorting(work, answer, topics, {}) == {"game"}
+    assert [t["id"] for t in topics] == ["game", "other", "internal"]
+
+
+def test_new_topics_about_the_same_app_are_folded_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sync, "live_prose", lambda topic: [])
+    monkeypatch.setattr(sync, "workspace_works", lambda: ({}, []))
+    monkeypatch.setattr(sync, "claude_p_completion", lambda prompt, **kw: FakeResult(
+        '{"merge": [{"from": "planner-fixes", "into": "meal-planner"}, {"from": "game", "into": "meal-planner"},'
+        ' {"from": "publishing", "into": "planner-fixes"}]}'))
+    topics = [
+        {"id": "planner-fixes", "name": "Planner fixes", "kind": "topic", "segments": [{"agent_id": "b", "from": 0, "to": 2}]},
+        {"id": "publishing", "name": "Publishing", "kind": "topic", "segments": [{"agent_id": "c", "from": 0, "to": 1}]},
+        {"id": "meal-planner", "name": "Meal planner", "kind": "topic", "segments": [{"agent_id": "a", "from": 0, "to": 5}]},
+        *_topics(),
+    ]
+    moves = [{"from": "meal-planner", "to": "planner-fixes", "at": "t1"}, {"from": "game", "to": "publishing", "at": "t2"}]
+    changed = sync.merge_duplicates(topics, {"planner-fixes", "publishing", "meal-planner"}, moves)
+    assert changed == {"meal-planner"}
+    assert [t["id"] for t in topics] == ["meal-planner", "game", "other", "internal"]  # "game" existed before: never folded away
+    assert [s["agent_id"] for s in topics[0]["segments"]] == ["a", "b", "c"]
+    assert moves == [{"from": "game", "to": "meal-planner", "at": "t2"}]
+
+
+def test_no_new_topics_means_no_duplicate_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sync, "claude_p_completion", lambda *a, **kw: pytest.fail("no check needed"))
+    assert sync.merge_duplicates(_topics(), set(), []) == set()
