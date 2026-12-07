@@ -168,11 +168,17 @@ def send(data_dir: Path, topic: dict, text: str, chat_name: str | None = None) -
     """Send the person's message into the topic's conversation; the first one starts it, carrying the background."""
     chat_id = read_state(data_dir)["chats"].get(topic["id"])
     if chat_id is None:
-        status, answer = _call_chat("POST", "/api/chats/create", {
-            "name": (chat_name or f"Context: {topic['name']}")[:60],
-            "message": briefing(topic) + PERSON_SAYS + text,
-            "labels": {"context_topic": topic["id"]},
-        })
+        name = (chat_name or f"Context: {topic['name']}")[:56]
+        # Another conversation may hold the name already (one that moved to a topic of its own keeps the name it
+        # started under), so the next free numbered name is taken: a topic must always be able to start one.
+        for n in range(1, 50):
+            status, answer = _call_chat("POST", "/api/chats/create", {
+                "name": name if n == 1 else f"{name} {n}",
+                "message": briefing(topic) + PERSON_SAYS + text,
+                "labels": {"context_topic": topic["id"]},
+            })
+            if not (status == 409 and "already exists" in str(answer.get("detail", ""))):
+                break
         if status not in (200, 201):
             return False, answer.get("detail", f"The assistant could not be started ({status})")
         chat_id = answer["chat_id"]

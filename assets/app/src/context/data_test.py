@@ -106,3 +106,19 @@ def test_each_later_question_in_data_carries_the_rule_and_the_thread_shows_only_
     thread = {t.id: t for t in load_topics(workspace, {}).topics}["_data"].thread
     assert [(i.kind, i.text) for i in thread if i.kind != "divider"] == [
         ("message", "which type has most figures?"), ("message", "Water, see the view.")]
+
+
+def test_a_topic_starts_its_conversation_even_when_its_name_is_taken(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tried = []
+
+    def chat(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        name = (body or {})["name"]
+        tried.append(name)
+        if len(tried) < 3:
+            return 409, {"detail": f"A chat named '{name}' already exists; pick another name"}
+        return 201, {"chat_id": "chat-o"}
+
+    monkeypatch.setattr(live, "_call_chat", chat)
+    assert live.send(workspace, {"id": "other", "name": "New and other topics", "kind": "other", "prose": []}, "hi") == (True, "chat-o")
+    assert tried == ["Context: New and other topics", "Context: New and other topics 2", "Context: New and other topics 3"]
+    assert live.read_state(workspace)["chats"]["other"] == "chat-o"

@@ -52,7 +52,7 @@ from loguru import logger
 from pydantic import Field
 
 from context import live, workspace_apps
-from context.topics import SkillDoc, TopicsResponse, load_topics, read_skill, with_fixed_topics
+from context.topics import SkillDoc, TopicsResponse, load_topics, read_skill, topic_name, with_fixed_topics
 
 
 class SayRequest(FrozenModel):
@@ -265,7 +265,7 @@ def say(topic_id: str) -> Response:
         ok, detail = live.send_to_chat(going["chat_id"], body.text)
     else:
         current = state["prose"].get(topic_id)
-        ok, detail = live.send(Path(DATA_DIR), {**topic, "prose": current or topic["prose"]}, body.text)
+        ok, detail = live.send(Path(DATA_DIR), {**topic, "name": topic_name(topic), "prose": current or topic["prose"]}, body.text)
     if not ok:
         return error_response(detail, 502)
     return model_response(DoneResponse(status="ok"))
