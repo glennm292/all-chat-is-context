@@ -281,6 +281,19 @@ def _chat_kind(labels: dict) -> str:
     return "chat"
 
 
+# Context (the all-chat-is-context app) sends its guidance for the assistant ahead of what the person typed in
+# a topic, in the same message: "[Context] ..." or "[Context reminder] ...", then this line, then their words.
+CONTEXT_PERSON_SAYS = "\n\n--- The person says:\n"
+
+
+def person_words(text: str) -> str | None:
+    """What the person typed, without guidance an app sent along with it in the same message; None when the
+    whole message is the app's (an older Context sent its topic background on its own)."""
+    if text.startswith("[Context]") or text.startswith("[Context reminder]"):
+        return text.partition(CONTEXT_PERSON_SAYS)[2] if CONTEXT_PERSON_SAYS in text else None
+    return text
+
+
 def collect_chats_and_messages() -> tuple[list[dict], list[dict]]:
     """One ``chats`` row per conversation and one ``messages`` row per message in it.
 
@@ -372,6 +385,8 @@ def collect_chats_and_messages() -> tuple[list[dict], list[dict]]:
 
     for agent_id, path in transcripts:
         chat_id = agent_to_chat.get(agent_id, chat_key(agent_id))
+        # Nobody types into background work: its input is sent by the chat that launched it, or by Imbue Studio.
+        user_role = "sent" if chats.get(chat_id, {}).get("kind") == "background work" else "you"
         for event in _read_jsonl(path):
             if event.get("type") != "step":
                 continue
@@ -385,11 +400,15 @@ def collect_chats_and_messages() -> tuple[list[dict], list[dict]]:
                 or ts is None
             ):
                 continue
+            role = "mind"
+            if source == "user":
+                words = person_words(text)
+                role, text = (user_role, words) if words is not None else ("sent", text)
             messages.append(
                 _message_row(
                     event.get("event_id") or f"{agent_id}:{ts}",
                     chat_id,
-                    "you" if source == "user" else "mind",
+                    role,
                     ts,
                     text,
                     len(event.get("tool_calls") or []),

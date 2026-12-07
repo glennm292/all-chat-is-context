@@ -314,6 +314,9 @@ function renderThread() {
       d.dataset.ref = item.ref;
       if (item.who === "you") d.textContent = item.text;
       else d.innerHTML = markdown(item.text);
+      if (item.who === "sent") {  // not typed by the person: sent into a background task
+        d.prepend(Object.assign(document.createElement("div"), { className: "sender", textContent: `Sent by ${item.sender || "Imbue Studio"}` }));
+      }
       if (collapsible.has(item.ref) && !expanded.has(item.ref)) {
         d.classList.add("long");
         const more = Object.assign(document.createElement("button"), { className: "more", textContent: "Show all" });
@@ -328,7 +331,7 @@ function renderThread() {
   }
   if (current.talking || (pending && pending.topic === current.id)) {
     thread.append(Object.assign(document.createElement("div"), { className: "typing", textContent: "Gesting…",
-      title: "Gest (said \"jest\", from \"guessed\", \"suggest\" and \"digest\"): what the assistant does, digesting what it has and drawing inferences from collective human knowledge rather than holding beliefs of its own." }));
+      title: "Gesting (said \"jesting\"): digesting and suggesting." }));
   }
   // Follow new messages only when the reader was already at the end; otherwise stay exactly where they were.
   thread.scrollTop = fromBottom < 80 || pending ? thread.scrollHeight : keepScroll;

@@ -79,6 +79,12 @@ Since then: v3.7.0 (2026-12-03) added `try-query` and the dataset catalog beside
 v3.8.0 (2026-12-03) makes the page open fast -- it never waits on a
 rebuild, arrives with its first view already drawn, and opens from the browser's stored copy,
 pulling only the datasets that changed instead of the whole export.
+v3.9.0 (2026-12-04): inside Context the page leaves out its banner and starts higher, and the
+query box takes the width there is, so run and debug stay on its line.
+v3.10.0 (2026-12-07): a message's `role` tells who wrote it -- `you` only for what the person
+typed, `mind` for the replies, and the new `sent` for what arrived in background work (from the
+chat that launched it, or Imbue Studio) and for guidance Context sent on its own; a message typed
+in a Context topic keeps only the person's words.
 
 A change that alters how an existing query reads is a major; anything additive is a minor.
 

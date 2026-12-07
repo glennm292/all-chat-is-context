@@ -38,7 +38,8 @@ class ThreadItem(FrozenModel):
     """One line of a topic's conversation: a message, a note, or the divider before a conversation."""
 
     kind: str = Field(description="'message', 'note', 'divider', 'moved' where the conversation went on to a new topic, or 'permission' for a permission request")
-    who: str | None = Field(default=None, description="'you' or 'ai' for a message")
+    who: str | None = Field(default=None, description="'you' or 'ai' for a message, or 'sent' for one the person did not type: sent into a background task by the assistant or by Imbue Studio")
+    sender: str | None = Field(default=None, description="For 'sent': who sent it, in plain words")
     text: str = Field(default="", description="The message exactly as exchanged, or a divider's label")
     at: str | None = Field(default=None, description="When it was sent (ISO 8601)")
     ref: str | None = Field(default=None, description="'<agent id>:<message index>', the message's place in its source")
@@ -192,9 +193,10 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
                         items.append(ThreadItem(kind="message", who="you", text=first[1], at=m["at"], ref=ref,
                                                 conversation=conv["name"]))
                         continue
-                    is_note = m["who"] == "you" and NOTE_PATTERNS.match(m["text"])
+                    is_note = m["who"] in ("you", "sent") and NOTE_PATTERNS.match(m["text"])
                     items.append(ThreadItem(kind="note" if is_note else "message", who=m["who"], text=m["text"],
-                                            at=m["at"], ref=ref, conversation=conv["name"]))
+                                            at=m["at"], ref=ref, conversation=conv["name"],
+                                            sender=conv.get("sent_by") if m["who"] == "sent" else None))
             spans = [(_parse(msgs[0][1]["at"]), _parse(msgs[-1][1]["at"])) for _, _, msgs in chat_stretches]
             _add_permission_requests(items, chat_stretches[0][1], spans)
             groups.append((max(last for _, last in spans), items))

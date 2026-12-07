@@ -183,6 +183,20 @@ def test_background_work_points_at_the_chat_that_launched_it(workspace: Path) ->
     assert worker["open"] == ""
 
 
+def test_a_message_typed_in_context_keeps_only_the_persons_words() -> None:
+    sent = "[Context reminder] You are in the topic \"Game\". Rules...\n\n--- The person says:\nmake the board bigger"
+    assert collect.person_words(sent) == "make the board bigger"
+    assert collect.person_words("--- The person says: is just text") == "--- The person says: is just text"
+    assert collect.person_words("[Context] This conversation belongs to the topic \"Game\".") is None
+
+
+def test_what_arrives_in_background_work_is_sent_not_typed_by_the_person(workspace: Path) -> None:
+    messages = export.build_export()["data"]["messages"]
+    roles = {m["text"]: m["role"] for m in messages}
+    assert roles["Plan my trip"] == "you"
+    assert roles["Research hotels"] == "sent"
+
+
 def test_steps_join_their_chat_and_tasks_stay_separate(workspace: Path) -> None:
     data = export.build_export()["data"]
     assert [s["title"] for s in data["steps"]] == ["Draft the plan"]
