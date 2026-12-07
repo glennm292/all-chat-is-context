@@ -39,12 +39,14 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_topic_shows_its_messages_exactly_as_exchanged(data_dir: Path) -> None:
     game = load_topics(data_dir, {}).topics[0]
     messages = [(i.who, i.text) for i in game.thread if i.kind == "message"]
-    assert messages == [("you", "make a duel game"), ("ai", "Here it is."), ("you", "add more figures"), ("ai", "Added 40.")]
+    assert messages == [("you", "make a duel game"), ("ai", "Here it is."), ("ai", "Your permission request for GitHub was granted"),
+                        ("you", "add more figures"), ("ai", "Added 40.")]
 
 
-def test_a_line_the_person_did_not_type_is_a_note_and_a_compact_is_left_out(data_dir: Path) -> None:
+def test_a_permission_answer_shows_in_full_on_the_assistants_side_and_a_compact_is_left_out(data_dir: Path) -> None:
     game = load_topics(data_dir, {}).topics[0]
-    assert [i.text for i in game.thread if i.kind == "note"] == ["Your permission request for GitHub was granted"]
+    answer = next(i for i in game.thread if i.text.startswith("Your permission request"))
+    assert (answer.kind, answer.who) == ("message", "ai")
     assert all(i.text != "/compact" for i in game.thread)
 
 
@@ -66,7 +68,8 @@ def test_chats_go_in_order_of_their_most_recent_message(data_dir: Path) -> None:
     (data_dir / "topics.json").write_text(json.dumps(topics))
     thread = load_topics(data_dir, {}).topics[0].thread
     assert [i.text for i in thread if i.kind == "message"] == [
-        "Freeing memory.", "Memory freed.", "make a duel game", "Here it is.", "add more figures", "Added 40."]
+        "Freeing memory.", "Memory freed.", "make a duel game", "Here it is.", "Your permission request for GitHub was granted",
+        "add more figures", "Added 40."]
     # A new message in the helper chat moves the whole chat below.
     conversations[-1]["messages"].append(_message("ai", "Done.", "2026-11-04T08:00:00Z"))
     (data_dir / "conversations.json").write_text(json.dumps(conversations))
@@ -139,8 +142,9 @@ def test_a_move_shows_in_the_old_thread_at_the_moment_it_happened(data_dir: Path
     thread = next(t for t in load_topics(data_dir, {}).topics if t.id == "game").thread
     kinds = [(i.kind, i.text) for i in thread if i.kind in ("message", "moved")]
     assert kinds[1] == ("message", "Here it is.")
-    assert kinds[2] == ("moved", "Japan trip moved to its own topic")
-    assert kinds[3] == ("message", "add more figures")
+    assert kinds[2] == ("message", "Your permission request for GitHub was granted")
+    assert kinds[3] == ("moved", "Japan trip moved to its own topic")
+    assert kinds[4] == ("message", "add more figures")
     assert sum(1 for i in thread if i.kind == "moved") == 1
 
 

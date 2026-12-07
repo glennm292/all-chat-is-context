@@ -22,6 +22,8 @@ NOTE_PATTERNS = re.compile(
     r"^(\[Context\] |Your permission request|Secret stored:|--- worker_agent_id|.*</background-task-report>\s*$)", re.S
 )
 SKIPPED = {"/compact"}
+# Imbue Studio's answer to a permission request: shown in full, like a message from the assistant's side.
+PERMISSION_ANSWER = re.compile(r"^Your permission request")
 
 
 class PermissionRequest(FrozenModel):
@@ -191,6 +193,10 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
                             items.append(ThreadItem(kind="note", who="you", text="This topic's background went to the assistant with your message.\n\n" + first[0],
                                                     at=m["at"], ref=None, conversation=conv["name"]))
                         items.append(ThreadItem(kind="message", who="you", text=first[1], at=m["at"], ref=ref,
+                                                conversation=conv["name"]))
+                        continue
+                    if m["who"] in ("you", "sent") and PERMISSION_ANSWER.match(m["text"]):
+                        items.append(ThreadItem(kind="message", who="ai", text=m["text"], at=m["at"], ref=ref,
                                                 conversation=conv["name"]))
                         continue
                     is_note = m["who"] in ("you", "sent") and NOTE_PATTERNS.match(m["text"])
