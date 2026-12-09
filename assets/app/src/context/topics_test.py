@@ -129,7 +129,7 @@ def test_a_conversation_in_other_topics_moves_to_its_own_topic_with_what_it_deli
     assert [a.title for a in topics["other"].artifacts] == ["Older"]
     assert live.read_state(data_dir)["chats"] == {"sudoku-game": "agent-s"}
     moved = [i for i in topics["other"].thread if i.kind == "moved"]
-    assert [(i.text, i.topic) for i in moved] == [("Sudoku game moved to its own topic", "sudoku-game")]
+    assert [(i.text, i.topic) for i in moved] == [("New topic", "sudoku-game")]
 
 
 def test_a_move_shows_in_the_old_thread_at_the_moment_it_happened(data_dir: Path) -> None:
@@ -143,7 +143,7 @@ def test_a_move_shows_in_the_old_thread_at_the_moment_it_happened(data_dir: Path
     kinds = [(i.kind, i.text) for i in thread if i.kind in ("message", "moved")]
     assert kinds[1] == ("message", "Here it is.")
     assert kinds[2] == ("message", "Your permission request for GitHub was granted")
-    assert kinds[3] == ("moved", "Japan trip moved to its own topic")
+    assert kinds[3] == ("moved", "New topic")
     assert kinds[4] == ("message", "add more figures")
     assert sum(1 for i in thread if i.kind == "moved") == 1
 

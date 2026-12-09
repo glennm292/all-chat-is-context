@@ -216,8 +216,46 @@ function renderThings() {
       className: "open-out", href: out, target: "_blank",
       textContent: shown.link ? "Open in its own window" : shown.github ? "Open on GitHub" : "Open full size",
     });
+    // A picture's own address is a page of this app, which the workspace answers by focusing this window
+    // (so nothing seemed to happen); the picture opens full size over the page instead.
+    if (shown.kind === "image") a.onclick = (e) => { e.preventDefault(); showFullSize(out, shown.title); };
     row.append(a);
   }
+}
+
+// The workspace's right-click menu offers only a picture's address, which is a page inside the workspace;
+// on a picture Context adds Copy image, which puts the picture itself on the clipboard (as PNG, the one
+// picture type every clipboard takes).
+window.contextMenuRows = (element) => {
+  const img = element?.closest?.(".stage.image img, .full-size img");
+  if (!img) return [];
+  return [{ kind: "action", key: "copy-image-itself", label: "Copy image", onSelect: () => void copyImage(img) }];
+};
+
+async function asPng(img) {
+  const blob = await fetch(img.src).then((r) => r.blob());
+  if (blob.type === "image/png") return blob;
+  const canvas = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+  canvas.getContext("2d").drawImage(img, 0, 0);
+  return new Promise((done) => canvas.toBlob(done, "image/png"));
+}
+
+async function copyImage(img) {
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(img) })]);
+  } catch (e) {
+    alert("The picture couldn't be copied: " + e.message);
+  }
+}
+
+function showFullSize(src, title) {
+  const over = Object.assign(document.createElement("div"), { className: "full-size", title: "Click or press Escape to close" });
+  over.append(Object.assign(document.createElement("img"), { src, alt: title }));
+  const close = () => { over.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  over.onclick = (e) => { if (e.button === 0) close(); };
+  document.addEventListener("keydown", onKey);
+  document.body.append(over);
 }
 
 // Which call to show() is the latest: a slow load that a newer one overtook is dropped. (Not the
@@ -237,7 +275,7 @@ async function show(a) {
     }
     stage.innerHTML = "";
     // The Data page, named so it knows it sits inside Context and leaves out its own banner.
-    stage.append(Object.assign(document.createElement("iframe"), { src: placeOf(a), title: a.title, name: a.kind === "data" ? "context-embedded" : "" }));
+    stage.append(Object.assign(document.createElement("iframe"), { src: placeOf(a), title: a.title, name: a.kind === "data" ? "context-embedded" : "", allow: "clipboard-read; clipboard-write; fullscreen" }));
   } else if (a.kind === "image") {
     stage.innerHTML = `<img alt="${escapeHtml(a.title)}" src="/media/${a.src}${a.version ? `?v=${a.version}` : ""}">`;
   } else if (a.kind === "skill") {
@@ -306,7 +344,7 @@ function renderThread() {
       d.append(Object.assign(document.createElement("span"), { textContent: item.text }));
       const target = TOPICS.find((t) => t.id === item.topic);
       if (target) {
-        const go = Object.assign(document.createElement("button"), { textContent: `Open ${target.name}` });
+        const go = Object.assign(document.createElement("button"), { textContent: target.name, title: `Go to ${target.name}` });
         go.onclick = () => select(target);
         d.append(go);
       }

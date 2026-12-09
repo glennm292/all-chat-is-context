@@ -138,3 +138,10 @@ def test_new_and_other_topics_is_told_it_is_miscellany_not_a_topic() -> None:
 def test_the_assistant_is_told_to_word_its_work_by_what_was_done_not_by_body_parts() -> None:
     reminder = live.reminder({"id": "game", "name": "Game", "kind": "topic", "prose": []})
     assert '"by hand", "by eye"' in reminder and '"checked by pixel"' in reminder
+
+
+def test_every_topic_is_told_to_put_data_it_creates_in_the_data_view() -> None:
+    game = {"id": "game", "name": "Game", "kind": "topic", "prose": []}
+    assert "show it in the main pane as a data view without being asked" in live.reminder(game)
+    brief = live.briefing(game)
+    assert "When your work here creates data" in brief and "workspace_data.export" in brief and "try-query" in brief

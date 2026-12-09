@@ -136,7 +136,8 @@ SHELL_PAGE_SCRIPT_BODY = """
       connection.location(location.pathname + location.search, document.title);
     },
   });
-  installElementContextMenu({ connection, handshake: () => handshake });
+  // Context's own rows (Copy image on a picture) join the workspace's menu; app.js defines them.
+  installElementContextMenu({ connection, handshake: () => handshake, extraRows: (target) => window.contextMenuRows?.(target.element) ?? [] });
 """
 SHELL_PAGE_SCRIPT = f'<script type="module">{SHELL_PAGE_SCRIPT_BODY}</script>'
 

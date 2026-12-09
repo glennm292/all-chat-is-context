@@ -153,3 +153,11 @@ def test_a_picture_on_show_reloads_past_the_browsers_cache_once_replaced(page: P
     _advance(page, 16_000)
     assert img.get_attribute("src") == f"/media/pictures/board.png?v={FUTURE}"
     assert page.locator(".thing-tab.on").inner_text().endswith("Board")
+
+
+def test_work_on_show_may_write_to_the_clipboard(page: Page) -> None:
+    """A copy button in the app or data view on show reaches the clipboard: the frame passes the permission down."""
+    page.click(".topic-link[data-topic-id='japan']")
+    frame = page.locator("#stage iframe[title='Trip planner']")
+    allowed = [part.strip() for part in (frame.get_attribute("allow") or "").split(";")]
+    assert "clipboard-write" in allowed

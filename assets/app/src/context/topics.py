@@ -209,7 +209,7 @@ def load_topics(data_dir: Path, app_links: dict[str, str], busy_chats: set[str] 
         names = {t["id"]: topic_name(t) for t in raw_topics}
         for move in state["moves"]:
             if move["from"] == raw["id"] and move["to"] in names:
-                note = ThreadItem(kind="moved", text=f"{names[move['to']]} moved to its own topic", at=move["at"], topic=move["to"])
+                note = ThreadItem(kind="moved", text="New topic", at=move["at"], topic=move["to"])
                 when = _parse(move["at"])
                 # Inside the chat it interrupted, at its moment; between chats, a line of its own.
                 inside = next((items for last, items in groups

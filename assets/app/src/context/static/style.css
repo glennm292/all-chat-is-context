@@ -184,3 +184,6 @@ button, textarea { font: inherit; }
 .msg table.md th, .msg table.md td { border-bottom: 1px solid rgba(127,127,127,0.25); padding: 3px 10px 3px 0; text-align: left; vertical-align: top; }
 .msg table.md th { font-weight: 600; }
 .msg ol { padding-left: 1.4em; }
+
+.full-size { position: fixed; inset: 0; z-index: 50; background: rgba(20, 20, 20, 0.88); overflow: auto; display: flex; cursor: zoom-out; }
+.full-size img { margin: auto; max-width: none; padding: 24px; }
