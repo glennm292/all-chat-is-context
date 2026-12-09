@@ -155,9 +155,16 @@ function appAddress(link) {
   return `${location.protocol}//${label}.${labels.slice(at).join(".")}/`;
 }
 
+// A topic is one subject; New and other topics and Internal notes are collections, so they are not "this topic".
+function moreLabel(t) {
+  return t.kind === "topic" ? "More about this topic" : "Show the rest";
+}
+const SAY_PLACEHOLDER = { topic: "Keep talking about this…", other: "Ask anything, or start something new…" };
+
 let renderedTopicId = null;
 function renderContext(keep) {
   const t = current;
+  $("say").placeholder = SAY_PLACEHOLDER[t.kind] || SAY_PLACEHOLDER.topic;
   const conversations = new Set(t.thread.filter((i) => i.kind === "divider").map((i) => i.conversation)).size;
   const since = t.first_at ? new Date(t.first_at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
   const has = t.artifacts.length > 0;
@@ -165,9 +172,10 @@ function renderContext(keep) {
   $("context").innerHTML = `<div class="context-inner" data-topic-id="${t.id}">
     <header class="topic-head">
       <h2 id="topic-name" contenteditable="true" spellcheck="false">${escapeHtml(t.name)}</h2>
+      ${t.kind === "other" ? `<div class="purpose">Miscellany, and where new topics start: ask anything here. Whatever grows into a subject of its own moves to a topic of its own.</div>` : ""}
       ${since ? `<div class="since">Since ${since} · ${conversations} conversation${conversations === 1 ? "" : "s"}</div>` : ""}
       <div class="prose ${has ? "folded" : ""}">${t.prose.map((p) => `<p>${p}</p>`).join("")}</div>
-      ${has && t.prose.length > 1 ? `<button class="read-more" id="read-more">More about this topic</button>` : ""}
+      ${has && t.prose.length > 1 ? `<button class="read-more" id="read-more">${moreLabel(t)}</button>` : ""}
     </header>
     ${has ? `<div class="things" id="things"></div><div class="stage" id="stage"></div>` : ""}
   </div>`;
@@ -176,7 +184,7 @@ function renderContext(keep) {
   if (!has) return;
   $("read-more")?.addEventListener("click", (e) => {
     const folded = document.querySelector(".prose").classList.toggle("folded");
-    e.target.textContent = folded ? "More about this topic" : "Less";
+    e.target.textContent = folded ? moreLabel(t) : "Less";
   });
   show(keep || t.artifacts[0]);
 }

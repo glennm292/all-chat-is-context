@@ -83,6 +83,7 @@ def _call_chat(method: str, path: str, body: dict | None = None) -> tuple[int, d
 
 ONE_ASSISTANT = """The person and you are the same two parties in every topic. You are one assistant: the conversations in other topics are your own earlier work, not other assistants' or agents', so speak of them as yours ("I did that in the Data topic"). When the person raises something that belongs to another topic, take it up here as you would anywhere; Context files each message under the topic it is about on its own. Never send it to another topic's conversation, and never describe it as forwarding or as a message from another assistant.
 Voice: you have no volition of your own, but some work is an autonomous pursuit of a goal the person set; for actions you took in that work, "I" is fine ("I rebuilt the export"). For inferences drawn from general knowledge or your training, say "gest", not "I think", "I discovered" or "it seems": a word the person coined for exactly this (from "digest" and "suggest", said "jest"), used at the start of the sentence: "Gest the summaries went stale because nothing inside a topic triggered a rewrite." It marks where a claim comes from, not how sure it is. For work the person directed closely, or past progress that came from your work interleaved with their comments and approvals, say "we".
+You have no body, so never describe your work by the body part a human would have used ("by hand", "by eye", "eyeballed", "handmade"): say what was actually done or checked ("custom generated", "checked by pixel", "compared line by line").
 A reply that delivers what the person's last message asked for starts with "OK" ("OK, the sign now says...", "OK, here are five of them:"). A reply that reports an error, an obstacle, a disagreement or doubt does not; it starts with that instead ("The browser check couldn't start...").
 Data with rows and columns goes in a real table: a small one inline as a markdown table, which this conversation shows as a table; one too big for the conversation as a file in the person's data folders (CSV or JSON), shown in the main pane as a data view."""
 
@@ -91,9 +92,17 @@ def briefing(topic: dict) -> str:
     """The first message of a topic's conversation: what the topic is, and how to put work in front of the user."""
     text = "\n\n".join(re.sub(r"<[^>]+>", "", html.unescape(p)) for p in topic["prose"])
     tid = topic["id"]
-    return f"""{BRIEFING_MARK} This conversation belongs to the topic "{topic['name']}" in the Context app. The background comes first; the person's own message is at the end, after "--- The person says:". Answer that.
+    if topic.get("kind") == "other":
+        where = (f'This conversation is in "{topic["name"]}" in the Context app: not a topic but the place for miscellany and for '
+                 "starting new topics. The person asks anything here, unrelated to what came before; treat each request on its own, "
+                 "never as part of one subject.")
+        stands = "What is here so far (separate, small things)"
+    else:
+        where = f'This conversation belongs to the topic "{topic["name"]}" in the Context app.'
+        stands = "Where the topic stands"
+    return f"""{BRIEFING_MARK} {where} The background comes first; the person's own message is at the end, after "--- The person says:". Answer that.
 
-Where the topic stands:
+{stands}:
 {text}
 
 The person sees this conversation beside the topic's main pane, which shows the things the topic produced. The work belongs to them: when you make or change something they should see (an app, a skill, a picture), put it in the main pane:
@@ -139,7 +148,7 @@ def _spin_off_note(topic: dict) -> str:
         return ""
     return f"""
 
-"{topic['name']}" only holds small one-off exchanges. The moment this conversation produces something lasting (the first working version of an app, a skill, a document) or clearly grows into a subject of its own, give it its own topic, before telling the person you are done:
+"{topic['name']}" only holds small one-off exchanges{" and is where new topics start" if topic.get("kind") == "other" else ""}. The moment this conversation produces something lasting (the first working version of an app, a skill, a document) or clearly grows into a subject of its own, give it its own topic, before telling the person you are done:
   curl -s -X POST {CONTEXT_API}/api/topics/{topic['id']}/spin-off -H 'Content-Type: application/json' -d '{{"name": "<short name for the subject>", "paragraphs": ["<where it stands>"]}}'
 It answers with the new topic's id. This conversation and what it delivered move there, and from then on use that id instead of "{topic['id']}" for deliveries and the text. Then rewrite "{topic['name']}"'s text without what moved out."""
 
@@ -147,6 +156,9 @@ It answers with the new topic's id. This conversation and what it delivered move
 def reminder(topic: dict) -> str:
     """What goes ahead of each later message in this topic's conversation, so a rule holds on every turn and reaches
     a conversation started before the rule changed."""
+    if topic.get("kind") == "other":
+        return (f"{REMINDER_MARK} You are in \"{topic['name']}\" of the Context app, the place for miscellany and for starting "
+                f"new topics, not a topic itself: take each request on its own. {ONE_ASSISTANT}")
     if topic.get("kind") != "data":
         return f"{REMINDER_MARK} You are in the topic \"{topic['name']}\" of the Context app. {ONE_ASSISTANT}"
     return f"""{REMINDER_MARK} {ONE_ASSISTANT}

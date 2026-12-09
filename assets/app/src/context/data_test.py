@@ -122,3 +122,19 @@ def test_a_topic_starts_its_conversation_even_when_its_name_is_taken(workspace: 
     assert live.send(workspace, {"id": "other", "name": "New and other topics", "kind": "other", "prose": []}, "hi") == (True, "chat-o")
     assert tried == ["Context: New and other topics", "Context: New and other topics 2", "Context: New and other topics 3"]
     assert live.read_state(workspace)["chats"]["other"] == "chat-o"
+
+
+def test_new_and_other_topics_is_told_it_is_miscellany_not_a_topic() -> None:
+    other = {"id": "other", "name": "New and other topics", "kind": "other", "prose": ["A table of skills."]}
+    brief, reminder = live.briefing(other), live.reminder(other)
+    assert "not a topic but the place for miscellany and for starting new topics" in brief
+    assert "Where the topic stands" not in brief and "belongs to the topic" not in brief
+    assert "miscellany and for starting new topics, not a topic itself" in reminder
+    assert "is where new topics start" in brief
+    game = {"id": "game", "name": "Game", "kind": "topic", "prose": []}
+    assert "belongs to the topic \"Game\"" in live.briefing(game) and "miscellany" not in live.reminder(game)
+
+
+def test_the_assistant_is_told_to_word_its_work_by_what_was_done_not_by_body_parts() -> None:
+    reminder = live.reminder({"id": "game", "name": "Game", "kind": "topic", "prose": []})
+    assert '"by hand", "by eye"' in reminder and '"checked by pixel"' in reminder
