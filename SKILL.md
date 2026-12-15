@@ -1,6 +1,6 @@
 ---
 name: all-chat-is-context
-description: "Install Context in a Minds workspace: an app that turns every conversation with the AI into living topics instead of separate chat threads. Each topic shows where its subject stands (text that rewrites itself), the work it produced (apps running live, skills, pictures) in the middle, and the real conversation beside it, which continues in place. New conversations are sorted into topics automatically every 10 minutes; one-offs go to New and other topics, agent-only work and updates to Internal notes. The person's data stays theirs to read directly: Context requires and installs the Data app (the all-data-visible skill, bundled), has a Data entry for exploring it with the AI alongside, and shows a Data view beside any work with data behind it. Use when the user wants Context, topics instead of chats, 'all chat is context', or gives this skill's repo. Self-contained: bundles the app, its sorting routine, its tests, an installer, and the all-data-visible skill it requires."
+description: "Install Context in a Minds workspace: an app that turns every conversation with the AI into living topics instead of separate chat threads. Each topic shows where its subject stands (text that rewrites itself), the work it produced (apps running live, skills, documents, pictures) in the middle, and the real conversation beside it, which continues in place. New conversations are sorted into topics automatically every 10 minutes; one-offs go to New and other topics, agent-only work and updates to Internal notes. The person's data stays theirs to read directly: Context requires and installs the Data app (the all-data-visible skill, bundled), has a Data entry for exploring it with the AI alongside, and shows a Data view beside any work with data behind it. Use when the user wants Context, topics instead of chats, 'all chat is context', or gives this skill's repo. Self-contained: bundles the app, its sorting routine, its tests, an installer, and the all-data-visible skill it requires."
 metadata:
   self_contained: true
 ---
@@ -16,7 +16,7 @@ than by when a chat was opened.
   the agent did on its own (updates, background work).
 - **Each topic has three parts:**
   - a few paragraphs saying where the subject stands, which rewrite themselves as things move
-  - the work it produced, in the middle: apps running live, skills, pictures
+  - the work it produced, in the middle: apps running live, skills, documents, pictures
   - the actual conversation, exactly as exchanged, with a divider wherever a separate
     conversation began
 - **Talking continues in place.** Typing in a topic continues the chat still on that subject, or
@@ -103,7 +103,7 @@ uv run --no-sync .agents/skills/all-chat-is-context/scripts/install.py verify
 Open the app beside the chat with `uv run --no-sync workspace-layout open context --beside`.
 Tell the user, in plain terms:
 - **Topics appear as the first sort finishes.** For a large history it can take a few minutes.
-- **The middle pane is their work.** It shows the apps, skills and pictures each topic produced, and reloads them on its own when they change.
+- **The middle pane is their work.** It shows the apps, skills, documents and pictures each topic produced, and reloads them on its own when they change.
 - **Typing in a topic carries on that conversation.** It never starts a separate chat somewhere
   else.
 - **Their data is one click away.** The Data entry at the bottom of the sidebar opens all of it,

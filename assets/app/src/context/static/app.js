@@ -189,7 +189,7 @@ function renderContext(keep) {
   show(keep || t.artifacts[0]);
 }
 
-const KIND_LABEL = { app: "App", skill: "Skill", image: "Picture", data: "Data" };
+const KIND_LABEL = { app: "App", skill: "Skill", image: "Picture", data: "Data", document: "Document" };
 // Where a work product opens in this browser: an app at its own address; a data view at its place in the Data app.
 function placeOf(a) {
   const base = appAddress(a.link);
@@ -286,6 +286,13 @@ async function show(a) {
     const doc = await r.json();
     stage.innerHTML = `<article class="doc"><p class="doc-desc"></p>${markdown(doc.markdown)}</article>`;
     stage.querySelector(".doc-desc").textContent = doc.description;
+  } else if (a.kind === "document") {
+    stage.innerHTML = `<div class="stage-empty">Loading ${escapeHtml(a.title)}…</div>`;
+    const r = await fetch(`/api/documents/${a.doc.split("/").map(encodeURIComponent).join("/")}`);
+    if (mine !== showing) return;
+    if (!r.ok) { stage.innerHTML = `<div class="stage-empty">${escapeHtml(a.title)} is no longer in your data folder.</div>`; return; }
+    const doc = await r.json();
+    stage.innerHTML = `<article class="doc">${a.doc.endsWith(".txt") ? `<pre>${escapeHtml(doc.markdown)}</pre>` : markdown(doc.markdown)}</article>`;
   }
 }
 

@@ -52,7 +52,7 @@ from loguru import logger
 from pydantic import Field
 
 from context import live, workspace_apps
-from context.topics import SkillDoc, TopicsResponse, load_topics, read_skill, topic_name, with_fixed_topics
+from context.topics import DocumentDoc, SkillDoc, TopicsResponse, load_topics, read_skill, topic_name, with_fixed_topics
 
 
 class SayRequest(FrozenModel):
@@ -70,12 +70,12 @@ class DoneResponse(FrozenModel):
 class DeliverRequest(FrozenModel):
     """Something the assistant made, to show in a topic's main pane."""
 
-    kind: str = Field(description="'app', 'skill', 'image' or 'data' (a view of the person's data in the Data app)")
+    kind: str = Field(description="'app', 'skill', 'image', 'document' (a markdown or text file, read in place) or 'data' (a view of the person's data in the Data app)")
     title: str = Field(description="What to call it")
     query: str | None = Field(default=None, description="For data: the Data app (DACTAL) query to open it on")
     app: str | None = Field(default=None, description="For an app: its registered name")
     skill: str | None = Field(default=None, description="For a skill: its name under .agents/skills/")
-    path: str | None = Field(default=None, description="For an image: its absolute path under /home/user/workspace/data")
+    path: str | None = Field(default=None, description="For an image or a document: its absolute path under /home/user/workspace/data")
 
 
 class SpinOffRequest(FrozenModel):
@@ -185,6 +185,7 @@ ROUTE_TABLE: RouteTable = {
     ("GET", "/static/{basename}"): SchemalessRoute(reason="a script or stylesheet of the page"),
     ("GET", "/api/topics"): RouteModels(response_model=TopicsResponse),
     ("GET", "/api/skills/{name}"): RouteModels(response_model=SkillDoc),
+    ("GET", "/api/documents/{path}"): RouteModels(response_model=DocumentDoc),
     ("POST", "/api/topics/{topic_id}/message"): RouteModels(request_model=SayRequest, response_model=DoneResponse),
     ("POST", "/api/topics/{topic_id}/deliveries"): RouteModels(request_model=DeliverRequest, response_model=DoneResponse, success_status=201),
     ("PUT", "/api/topics/{topic_id}/text"): RouteModels(request_model=TextRequest, response_model=DoneResponse),
@@ -294,8 +295,14 @@ def deliver(topic_id: str) -> Response:
         target = Path(DATA_DIR) / "pictures" / f"{topic_id}-{source.name}"
         shutil.copyfile(source, target)
         artifact["src"] = f"pictures/{target.name}"
+    elif body.kind == "document" and body.path:
+        source = Path(body.path).resolve()
+        if not source.is_file() or Path("data").resolve() not in source.parents or source.suffix.lower() not in DOCUMENT_SUFFIXES:
+            return error_response("A document must be a markdown or text file under the workspace's data folder", 400)
+        # Kept as a path, not a copy: the pane reads the file each time, so a later edit shows.
+        artifact["doc"] = str(source.relative_to(Path("data").resolve()))
     else:
-        return error_response("An app needs 'app', a skill an installed 'skill', an image a 'path', data a 'query'", 400)
+        return error_response("An app needs 'app', a skill an installed 'skill', an image or a document a 'path', data a 'query'", 400)
     live.add_artifact(Path(DATA_DIR), topic_id, artifact)
     return model_response(DoneResponse(status="ok"), 201)
 
@@ -359,6 +366,22 @@ def skill(name: str) -> Response:
                 if doc is not None:
                     return model_response(doc)
     return error_response(f"No skill called {name} belongs to a topic", 404)
+
+
+DOCUMENT_SUFFIXES = (".md", ".markdown", ".txt")
+
+
+@app.route("/api/documents/<path:path>")
+def document(path: str) -> Response:
+    """A document a topic produced, read fresh from its file so the pane shows its latest version."""
+    raw_topics = json.loads((Path(DATA_DIR) / "topics.json").read_text()) if (Path(DATA_DIR) / "topics.json").is_file() else []
+    delivered = live.read_state(Path(DATA_DIR))["artifacts"]
+    owned = {a.get("doc") for raw in raw_topics for a in [*raw.get("artifacts", []), *delivered.get(raw["id"], [])]}
+    owned |= {a.get("doc") for items in delivered.values() for a in items}
+    target = (Path("data") / path).resolve()
+    if path not in owned or not target.is_file() or Path("data").resolve() not in target.parents:
+        return error_response(f"No document {path} belongs to a topic", 404)
+    return model_response(DocumentDoc(path=path, markdown=target.read_text(errors="replace")))
 
 
 ARTIFACT_ROOTS = {"pictures": Path(DATA_DIR) / "pictures", "uploads": Path("data/uploads")}

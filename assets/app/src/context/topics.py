@@ -53,13 +53,14 @@ class ThreadItem(FrozenModel):
 class Artifact(FrozenModel):
     """Something the topic produced, shown in the topic's middle pane."""
 
-    kind: str = Field(description="'app', 'skill', 'image' or 'data' (a view in the Data app)")
+    kind: str = Field(description="'app', 'skill', 'image', 'document' or 'data' (a view in the Data app)")
     title: str = Field(description="What it is called")
     app: str | None = Field(default=None, description="For an app: its registered name")
     link: str | None = Field(default=None, description="For an app: the address it opens at")
     skill: str | None = Field(default=None, description="For a skill: its name")
     github: str | None = Field(default=None, description="Where it is published, when it is")
     src: str | None = Field(default=None, description="For an image: its path under /media/")
+    doc: str | None = Field(default=None, description="For a document: its path under the workspace's data folder, read at /api/documents/")
     query: str | None = Field(default=None, description="For data: the Data app query it opens on (none: the Data app's start)")
     path: str | None = Field(default=None, description="For data: where in the Data app it opens, after its address")
     version: str | None = Field(default=None, description="Changes whenever the thing itself is modified, so a view of it can reload")
@@ -75,7 +76,7 @@ class Topic(FrozenModel):
     last_at: str | None = Field(description="When the topic was last touched (ISO 8601)")
     first_at: str | None = Field(description="When the topic began (ISO 8601)")
     thread: list[ThreadItem] = Field(description="Every message that touched the topic, oldest first")
-    artifacts: list[Artifact] = Field(description="The apps, skills and pictures the topic produced, newest first")
+    artifacts: list[Artifact] = Field(description="The apps, skills, pictures and documents the topic produced, newest first")
     talking: bool = Field(default=False, description="Whether the assistant is working on a reply in this topic now")
 
 
@@ -296,13 +297,15 @@ def _app_dir(name: str) -> Path | None:
 
 
 def artifact_version(artifact: dict, data_dir: Path) -> str | None:
-    """A stamp that moves when the app's code, the skill's files or the picture change; re-read every few seconds."""
+    """A stamp that moves when the app's code, the skill's files, the picture or the document change; re-read every few seconds."""
     if artifact.get("app"):
         key = "app:" + artifact["app"]
     elif artifact.get("skill"):
         key = "skill:" + artifact["skill"]
     elif artifact.get("src"):
         key = "src:" + artifact["src"]
+    elif artifact.get("doc"):
+        key = "doc:" + artifact["doc"]
     else:
         return None
     cached = _versions.get(key)
@@ -314,6 +317,8 @@ def artifact_version(artifact: dict, data_dir: Path) -> str | None:
     elif artifact.get("skill"):
         if re.fullmatch(r"[a-z0-9-]+", artifact["skill"]):
             root = Path(".agents/skills") / artifact["skill"]
+    elif artifact.get("doc"):
+        root = Path("data") / artifact["doc"]
     else:
         base, _, rest = artifact["src"].partition("/")
         root = {"pictures": data_dir / "pictures", "uploads": Path("data/uploads")}.get(base)
@@ -321,6 +326,13 @@ def artifact_version(artifact: dict, data_dir: Path) -> str | None:
     version = _newest_change(root) if root else None
     _versions[key] = (time.monotonic(), version)
     return version
+
+
+class DocumentDoc(FrozenModel):
+    """A document a topic produced, for reading in the middle pane."""
+
+    path: str = Field(description="Its path under the workspace's data folder")
+    markdown: str = Field(description="Its text, as markdown")
 
 
 class SkillDoc(FrozenModel):
