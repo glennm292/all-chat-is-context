@@ -26,6 +26,10 @@ function relative(iso) {
   if (days < 14) return `${days} days ago`;
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
+// The sidebar's dates: always "Oct 7", whatever the browser's language.
+function monthDay(iso) {
+  return iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+}
 function dividerDate(iso) {
   const d = new Date(iso);
   const rel = relative(iso);
@@ -135,7 +139,7 @@ function renderTopics() {
     const unread = isUnread(t);
     b.className = "topic-link" + (t === current ? " selected" : "") + (t.kind !== "topic" ? " other" : "") + (t.kind === "internal" ? " internal" : "") + (t.kind === "data" ? " data" : "") + (unread ? " unread" : "");
     b.dataset.topicId = t.id;
-    b.innerHTML = `${unread ? `<span class="unread-dot" title="New messages"></span>` : ""}${escapeHtml(t.name)}<span class="when">${relative(t.last_at)}</span>`;
+    b.innerHTML = `${unread ? `<span class="unread-dot" title="New messages"></span>` : ""}${escapeHtml(t.name)}${t.last_at ? `<span class="when">\u2003${monthDay(t.last_at)}</span>` : ""}`;
     b.onclick = () => select(t);
     nav.append(b);
   }
@@ -558,3 +562,31 @@ fetch("/api/topics").then((r) => r.json()).then((data) => {
   else $("context").innerHTML = `<div class="context-inner"><h2>Your topics will appear here</h2>
     <p class="since">Context is reading your conversations and sorting them into topics. This page fills in on its own.</p></div>`;
 });
+
+// The topic list's width: dragged from its border, kept in this browser.
+(function sideResizer() {
+  const app = $("app"), handle = $("side-resizer");
+  if (!handle) return;
+  const KEY = "context.sideWidth";
+  const apply = (w) => app.style.setProperty("--side-w", `${w}px`);
+  const fit = (w) => Math.max(140, Math.min(w, Math.round(window.innerWidth * 0.45)));
+  const saved = Number(localStorage.getItem(KEY));
+  if (saved) apply(fit(saved));
+  handle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("dragging");
+    document.body.classList.add("resizing-side");
+    const left = app.getBoundingClientRect().left;
+    const move = (ev) => apply(fit(ev.clientX - left));
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.classList.remove("dragging");
+      document.body.classList.remove("resizing-side");
+      localStorage.setItem(KEY, String(parseInt(app.style.getPropertyValue("--side-w"), 10)));
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, { once: true });
+  });
+  handle.addEventListener("dblclick", () => { app.style.removeProperty("--side-w"); localStorage.removeItem(KEY); });
+})();
