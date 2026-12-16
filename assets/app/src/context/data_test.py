@@ -145,3 +145,23 @@ def test_every_topic_is_told_to_put_data_it_creates_in_the_data_view() -> None:
     assert "show it in the main pane as a data view without being asked" in live.reminder(game)
     brief = live.briefing(game)
     assert "When your work here creates data" in brief and "workspace_data.export" in brief and "try-query" in brief
+
+
+def test_the_busy_list_is_asked_of_the_chat_app_only_now_and_then(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+    answers = [{"agents": [{"chat_id": "c1", "is_busy": True}]}, {"agents": []}, {"agents": []}, {"agents": []}]
+
+    def chat(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        asked.append(path)
+        return 200, answers[len(asked) - 1]
+
+    monkeypatch.setattr(live, "_call_chat", chat)
+    live.forget_busy()
+    assert live.busy_chat_ids(now=1000) == {"c1"}
+    assert live.busy_chat_ids(now=1003) == {"c1"} and len(asked) == 1  # a reply under way: kept a few seconds
+    assert live.busy_chat_ids(now=1007) == set() and len(asked) == 2
+    assert live.busy_chat_ids(now=1030) == set() and len(asked) == 2  # nothing under way: kept half a minute
+    live.forget_busy()  # a message was sent
+    live.busy_chat_ids(now=1031)
+    assert len(asked) == 3
+    live.forget_busy()

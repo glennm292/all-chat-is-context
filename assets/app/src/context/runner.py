@@ -268,6 +268,7 @@ def say(topic_id: str) -> Response:
     else:
         current = state["prose"].get(topic_id)
         ok, detail = live.send(Path(DATA_DIR), {**topic, "name": topic_name(topic), "prose": current or topic["prose"]}, body.text)
+    live.forget_busy()  # the conversation just got a message, so the next refresh asks afresh
     if not ok:
         return error_response(detail, 502)
     return model_response(DoneResponse(status="ok"))

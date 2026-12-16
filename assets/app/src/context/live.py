@@ -207,13 +207,6 @@ def send(data_dir: Path, topic: dict, text: str, chat_name: str | None = None) -
     return True, chat_id
 
 
-def is_busy(chat_id: str) -> bool:
-    status, answer = _call_chat("GET", "/api/agents")
-    if status != 200:
-        return False
-    return any(a.get("chat_id") == chat_id and a.get("is_busy") for a in answer.get("agents", []))
-
-
 def transcript_path(agent_id: str) -> Path | None:
     """Where a conversation's transcript is written, whether its agent is running or removed."""
     homes = [MNGR_ROOT / "agents" / agent_id, *(MNGR_ROOT / "preserved").glob(f"*--{agent_id}")]
@@ -374,11 +367,30 @@ def continuing_chat(topic: dict, topics: list[dict], conversations: dict[str, di
     return best[1] if best else None
 
 
-def busy_chat_ids() -> set[str]:
+# Which conversations are working on a reply, asked of the chat app at most every BUSY_IDLE_SECONDS while none
+# is (every BUSY_ACTIVE_SECONDS while one is, so the "Gesting" sign goes away soon after the reply). The page asks
+# every few seconds, and each listing costs the chat app memory it never gives back (until its fix lands), so
+# answering most page refreshes from this copy keeps that growth small. A message sent from Context clears it.
+BUSY_IDLE_SECONDS = 30
+BUSY_ACTIVE_SECONDS = 6
+_busy_cache: dict = {"at": 0.0, "ids": set()}
+
+
+def forget_busy() -> None:
+    _busy_cache["at"] = 0.0
+
+
+def busy_chat_ids(now: float | None = None) -> set[str]:
+    now = time.monotonic() if now is None else now
+    ttl = BUSY_ACTIVE_SECONDS if _busy_cache["ids"] else BUSY_IDLE_SECONDS
+    if _busy_cache["at"] and now - _busy_cache["at"] < ttl:
+        return set(_busy_cache["ids"])
     status, answer = _call_chat("GET", "/api/agents")
     if status != 200:
         return set()
-    return {a.get("chat_id") for a in answer.get("agents", []) if a.get("is_busy")}
+    ids = {a.get("chat_id") for a in answer.get("agents", []) if a.get("is_busy")}
+    _busy_cache.update(at=now, ids=ids)
+    return set(ids)
 
 
 def send_to_chat(chat_id: str, text: str) -> tuple[bool, str]:
