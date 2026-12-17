@@ -1,5 +1,16 @@
 # Export format, the analyses tour, serving, and verification
 
+Sections:
+
+- The DACTAL export / database format
+- Cross-linking (why datasets join)
+- The `analyses` tour convention
+- Browse (index) queries
+- Reproducible pipeline layout
+- Serving under stock `dactal.html`
+- Publishing to the dactal.org Gallery
+- Two-tier verification
+
 ## The DACTAL export / database format
 
 An explorer is one self-contained JSON file:

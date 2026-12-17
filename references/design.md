@@ -5,6 +5,12 @@ their AI keep coming back to. Nearly every meaningful interaction in the workspa
 some topic. Each principle below came from the person who asked for it, and each has an
 implementation consequence worth keeping.
 
+Sections:
+
+- Principles
+- How it works
+- Testing without speaking for the person
+
 ## Principles
 
 - **The person owns the work; the AI does not gate it.** This reverses the usual chat UI, where

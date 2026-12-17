@@ -49,6 +49,43 @@ def main() -> None:
         shutil.rmtree(bundled)
     shutil.copytree(data_skill, bundled, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "node_modules"))
     print(f"Refreshed {bundled} from {data_skill}")
+    write_bundle_listing(bundled)
+
+
+# The reference that names every file of the bundled skill, so an agent (and the skill checks) can reach each one.
+BUNDLE_LISTING = SKILL_ROOT / "references" / "bundled-data-skill.md"
+
+
+def write_bundle_listing(bundled: Path) -> None:
+    """List the bundled all-data-visible skill file by file: a uv project (a folder with a pyproject.toml) once,
+    every other file on its own line."""
+    repo_root = SKILL_ROOT.parent.parent.parent
+    nodes: set[Path] = set()
+    for path in sorted(bundled.rglob("*")):
+        relative = path.relative_to(bundled)
+        if not path.is_file() or any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
+            continue
+        node = path
+        for parent in path.parents:
+            if parent == bundled:
+                break
+            if (parent / "pyproject.toml").is_file():
+                node = parent
+        nodes.add(node)
+    lines = [
+        "# The bundled all-data-visible skill",
+        "",
+        "Context requires the Data app, so this skill carries a copy of the all-data-visible skill that installs it.",
+        "The installer puts that copy in place as `.agents/skills/all-data-visible/` when the workspace has none or an",
+        "older one, and from then on that skill is the one to follow. Nothing here is read in place. The copy is",
+        "refreshed by `python/all_chat_is_context_skill/refresh_assets.py`, which also rewrites this list.",
+        "",
+        "What it holds:",
+        "",
+    ]
+    lines += [f"- `{node.relative_to(repo_root).as_posix()}`" for node in sorted(nodes)]
+    BUNDLE_LISTING.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Listed the bundle in {BUNDLE_LISTING}")
 
 
 if __name__ == "__main__":

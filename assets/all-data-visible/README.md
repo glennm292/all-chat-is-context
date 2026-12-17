@@ -88,6 +88,8 @@ in a Context topic keeps only the person's words.
 v3.11.0 (2026-12-17): installs on Imbue Studio's minds-v0.12 workspaces, whose apps keep a record:
 the workspace's own `app-install` registers the app and writes its program (an install from before
 is converted, keeping its port), and the app's pinned libraries match that release.
+v3.11.1 (2026-12-17): the skill's instructions pass every skill check with no exemptions; the app's
+rules moved to `references/app-rules.md`. No change to the app.
 
 A change that alters how an existing query reads is a major; anything additive is a minor.
 

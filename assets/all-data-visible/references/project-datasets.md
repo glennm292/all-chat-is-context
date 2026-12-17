@@ -4,6 +4,12 @@ Data that lives in files is picked up as it is. Data that lives in a project's c
 game's roster, a built-in catalog, a rules table -- needs one small module so it can be
 exposed too.
 
+Sections:
+
+- The convention
+- Example (a game roster and its saved matches)
+- Drawing a project's own rows
+
 ## The convention
 
 Add `datasets.py` to the package of a user-built app

@@ -3,8 +3,6 @@ name: all-chat-is-context
 description: "Install Context in a Minds workspace: an app that turns every conversation with the AI into living topics instead of separate chat threads. Each topic shows where its subject stands (text that rewrites itself), the work it produced (apps running live, skills, documents, pictures) in the middle, and the real conversation beside it, which continues in place. New conversations are sorted into topics automatically every 10 minutes; one-offs go to New and other topics, agent-only work and updates to Internal notes. The person's data stays theirs to read directly: Context requires and installs the Data app (the all-data-visible skill, bundled), has a Data entry for exploring it with the AI alongside, and shows a Data view beside any work with data behind it. Use when the user wants Context, topics instead of chats, 'all chat is context', or gives this skill's repo. Self-contained: bundles the app, its sorting routine, its tests, an installer, and the all-data-visible skill it requires."
 metadata:
   self_contained: true
-  exempt-checks: reachability contents
-  exempt-reason: predates-checks
 ---
 
 # All chat is context
@@ -48,9 +46,11 @@ than by when a chat was opened.
 - `references/design.md` covers the principles, the data files, how sorting and talking in place
   work, and how to test without speaking for the person.
 - `assets/all-data-visible/` is a copy of the `all-data-visible` skill, which installs the Data
-  app Context requires.
+  app Context requires; `references/bundled-data-skill.md` lists what it holds.
 - `python/all_chat_is_context_skill/refresh_assets.py` is for the maintainer: it refreshes `assets/app` from a workspace
-  where Context was changed.
+  where Context was changed, refreshes the bundled skill, and rewrites that list.
+- `.agents/skills/all-chat-is-context/README.md` is the page people see when they browse the
+  published skill.
 
 ## The flow
 

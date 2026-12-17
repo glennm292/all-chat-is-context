@@ -4,6 +4,16 @@ Every dataset is read in place from where the workspace keeps it (`collect.py`),
 rows with stable ids (`export.py`), and listed in the `datasets` catalog -- the first view of
 the tour -- with its row count, a one-line description, and an `open »` link.
 
+Sections:
+
+- The workspace's own records (group `workspace`)
+- All the data of the user's own projects
+- The catalog beside the export
+- Packaging related datasets
+- The saved views
+- Querying the file system
+- Extending it
+
 ## The workspace's own records (group `workspace`)
 
 | Dataset | One row per | Read from | Links |

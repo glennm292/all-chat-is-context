@@ -6,6 +6,15 @@ operators left to right. This is the authoritative reference distilled from the
 engine (`dactal_utils.js` `DACTAL_OPERATORS` / `OPERATOR_VARIANTS`) so you do
 not have to re-derive it.
 
+Sections:
+
+- How to read a query
+- Operators
+- Cross-dataset joins (the most important behavior)
+- DACTAL swallows errors — verify, do not assume
+- Canonical qlink recipes
+- `hide` and column-naming gotchas
+
 ## How to read a query
 
 Read left to right; each operator transforms the current *list of items*.
