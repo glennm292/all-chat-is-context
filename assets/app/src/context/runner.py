@@ -52,7 +52,15 @@ from loguru import logger
 from pydantic import Field
 
 from context import live, workspace_apps
-from context.topics import DocumentDoc, SkillDoc, TopicsResponse, load_topics, read_skill, topic_name, with_fixed_topics
+from context.topics import (
+    DocumentDoc,
+    SkillDoc,
+    TopicsResponse,
+    load_topics,
+    read_skill,
+    topic_name,
+    with_fixed_topics,
+)
 
 
 class SayRequest(FrozenModel):

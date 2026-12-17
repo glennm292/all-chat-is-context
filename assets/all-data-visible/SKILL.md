@@ -1,9 +1,11 @@
 ---
 name: all-data-visible
-description: "Make every piece of user-relevant data in a Minds workspace visible and queryable: installs a 'Data' app -- beside Chat, Browser and File Viewer in the launcher and on the desktop -- that opens the DACTAL query page over all of it. Exposed: conversations and their messages, each chat's progress steps, tracked tasks, the whole machine's folder tree, files in the user's folders, memories, apps, skills, scheduled jobs, and ALL the data of the user's own projects (every app's and skill's stored records, CSV/TSV/JSON files in the user's folders, data files shipped with user-built apps, and data a user-built app keeps in its code, handed over through a small datasets.py module). Every row links back to its source; the data rebuilds itself as the workspace changes. Use when the user wants to see, query, or audit everything their workspace holds, wants 'all data visible', or asks for a Data option/app. Self-contained: bundles the app, its installer and tests, the DACTAL engine snapshot, the query-verification harness, and the DACTAL references it needs."
+description: "Make every piece of user-relevant data in a Minds workspace visible and queryable: installs a 'Data' app (beside Chat, Browser and File Viewer) that opens the DACTAL query page over all of it. Exposed: conversations and their messages, each chat's progress steps, tracked tasks, the whole machine's folder tree, files in the user's folders, memories, apps, skills, scheduled jobs, and ALL the data of the user's own projects (app and skill records, CSV/TSV/JSON files in the user's folders, data files shipped with user-built apps, and data an app keeps in its code, via a small datasets.py module). Every row links back to its source; the data rebuilds itself as the workspace changes. Use when the user wants to see, query, or audit everything their workspace holds, wants 'all data visible', or asks for a Data option/app. Self-contained: bundles the app, its installer and tests, the DACTAL engine snapshot, the query-verification harness, and the DACTAL references it needs."
 metadata:
   crystallized: true
   self_contained: true
+  exempt-checks: size reachability contents
+  exempt-reason: predates-checks
 ---
 
 # All data visible
@@ -21,13 +23,13 @@ What it exposes, where each piece comes from, and how to extend it:
 
 ## What is in this skill
 
-- `scripts/install.py` -- `install` (copy, register, install, start; re-run to update in
+- `python/all_data_visible_skill/install.py` -- `install` (copy, register, install, start; re-run to update in
   place, keeping the port), `verify` (rebuild the export, run every saved view through the real
   engine), `status`.
 - `assets/app/` -- the whole app (`workspace_data` package): `collect.py` (readers, one per
   kind of record), `export.py` (datasets, saved views, the tour), `runner.py` (serves the query
   page with the workspace glue), `export_test.py`, the manifest, icon, and the stock query page.
-- `scripts/run.py` -- DACTAL mechanics: `fetch-frontend`, `verify-queries`, `verify-visual`,
+- `python/all_data_visible_skill/run.py` -- DACTAL mechanics: `fetch-frontend`, `verify-queries`, `verify-visual`,
   and `try-query '<query>' ...` (from the workspace root: runs queries not saved anywhere against
   the live export, to check one before showing it)
   (with `verify_queries.js`, `verify_visual.py`); `assets/dactal.js` is the engine snapshot.
@@ -40,16 +42,18 @@ Show the user each step's result as you go; the window is the last thing they se
 
 ### 1. Install the app `[script]`
 
+If this skill was just copied in, run `uv sync --all-packages` first.
+
 From the workspace root:
 
 ```
-uv run --no-sync .agents/skills/all-data-visible/scripts/install.py install
+uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/install.py install
 ```
 
 It copies `assets/app/` to `system/apps/workspace_data/` (app name `workspace-data`, shown as
 "Data", launcher rank 25: between File Viewer and Browser), pulls the current stock query page
-from dactal.org (`--offline` keeps the bundled one), writes
-`system/supervisord.conf.d/workspace-data.conf`, installs the package as a standalone project
+from dactal.org (`--offline` keeps the bundled one), registers its program (through the
+workspace's `app-install` on minds-v0.12 and later; written directly before), installs the package as a standalone project
 (its own `uv.lock` and `.venv`, synced with `uv sync --locked --project
 system/apps/workspace_data`), starts it, and waits for `/health`. Re-running it updates the
 code in place and keeps the port; the user's data and explorations are untouched.
@@ -95,7 +99,7 @@ theirs.
 ### 3. Verify `[script]`
 
 ```
-uv run --no-sync .agents/skills/all-data-visible/scripts/install.py verify
+uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/install.py verify
 (cd system/apps/workspace_data && uv run --no-sync pytest -q)
 ```
 
@@ -105,7 +109,7 @@ a real browser before showing anyone -- the chart renderer and the page's own qu
 there:
 
 ```
-uv run --no-sync .agents/skills/all-data-visible/scripts/run.py verify-visual \
+uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py verify-visual \
     --url http://127.0.0.1:<port> --export data/.apps/workspace-data/data/workspace.json
 ```
 

@@ -5,12 +5,13 @@ For the skill's maintainer: run from that workspace's root after changing system
 publishing a new version. The port the workspace serves on goes back to the placeholder the installer fills in.
 """
 
+import argparse
 import re
 import shutil
 import sys
 from pathlib import Path
 
-SKILL_ROOT = Path(__file__).resolve().parent.parent
+SKILL_ROOT = Path(__file__).resolve().parent.parent.parent
 TARGET = SKILL_ROOT / "assets" / "app"
 PORT_DEFAULTS = {
     "runner.py": r'PORT = int\(os\.environ\.get\("CONTEXT_PORT", "\d+"\)\)',
@@ -23,12 +24,15 @@ PLACEHOLDERS = {
 
 
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__).parse_args()
     source = Path.cwd() / "system" / "apps" / "context"
     if not source.is_dir():
         sys.exit(f"No Context app at {source}")
     if TARGET.exists():
         shutil.rmtree(TARGET)
-    shutil.copytree(source, TARGET, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", ".pytest_cache", ".venv", "uv.lock"))
+    shutil.copytree(source, TARGET, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", ".pytest_cache", ".venv", "uv.lock", "routines"))
+    # The installer adds the sorting routine itself, where the target workspace keeps it; a copy in the app's
+    # folder would stand in for it on minds-v0.12 and later and be ignored on an older workspace.
     for name, pattern in PORT_DEFAULTS.items():
         path = TARGET / "src" / "context" / name
         text, count = re.subn(pattern, PLACEHOLDERS[name], path.read_text())

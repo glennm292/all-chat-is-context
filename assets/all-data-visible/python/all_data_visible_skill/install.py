@@ -1,19 +1,18 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = []
-# ///
 """Install (or update) the Data app in a Minds workspace, and report on it.
 
 Subcommands, each one mechanical step of the flow in SKILL.md:
 
 - ``install``   copy the app into ``system/apps/workspace_data/``, register its supervised
                 program, install it, start it, and wait until it answers healthy. Re-running it
-                updates an existing install in place, keeping its port.
+                updates an existing install in place, keeping its port. On a workspace whose apps
+                have records (minds-v0.12 and later), the workspace's own ``app-install`` registers
+                the app, gives it its port, and writes its program; on an older one this script
+                writes the program itself.
 - ``verify``    rebuild the export and run every saved query through the real DACTAL engine.
 - ``status``    print where the app is, its port, whether it runs, and what the export holds.
 
-Run from anywhere: ``python3 <skill>/scripts/install.py install --workspace <repo root>``
-(``--workspace`` defaults to the current directory). Standard library only.
+Run from the workspace root: ``uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/install.py install``
+(``--workspace`` defaults to the current directory).
 """
 
 import argparse
@@ -29,8 +28,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from all_data_visible_skill import run
+
 HERE = Path(__file__).resolve().parent
-SKILL_ROOT = HERE.parent
+SKILL_ROOT = HERE.parent.parent
 APP_TEMPLATE = SKILL_ROOT / "assets" / "app"
 APP_NAME = "workspace-data"
 PACKAGE = "workspace_data"
@@ -55,6 +56,13 @@ stderr_logfile_maxbytes=10MB
 stdout_logfile_backups=3
 stderr_logfile_backups=3
 """
+
+
+# A workspace whose apps keep a record (system/config/apps/<name>.toml) has this library; there the
+# workspace's ``app-install`` command registers the app and generates its program file, and a hand-written
+# program file or a manifest ``[[references]]`` table is refused.
+APP_INSTALL_LIB = Path("system/libs/app_install")
+RECORDS_DIR = Path("system/config/apps")
 
 
 class InstallError(Exception):
@@ -89,7 +97,27 @@ def check_workspace(workspace: Path) -> None:
             )
 
 
+def app_records_layout(workspace: Path) -> bool:
+    """Whether apps here are registered through ``app-install`` and keep a record (minds-v0.12 and later)."""
+    return (workspace / APP_INSTALL_LIB).is_dir()
+
+
+def _record_path(workspace: Path) -> Path:
+    return workspace / RECORDS_DIR / f"{APP_NAME}.toml"
+
+
+def recorded_port(workspace: Path) -> int | None:
+    try:
+        port = tomllib.loads(_record_path(workspace).read_text(encoding="utf-8")).get("port")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return port if isinstance(port, int) else None
+
+
 def existing_port(workspace: Path) -> int | None:
+    recorded = recorded_port(workspace)
+    if recorded is not None:
+        return recorded
     try:
         match = re.search(
             r"--url http://localhost:(\d+)",
@@ -136,8 +164,8 @@ def _listening(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
-def copy_app(workspace: Path, port: int) -> Path:
-    """Copy the app template into the workspace, filling in its port. Replaces code, never data."""
+def copy_app(workspace: Path, port: int | None) -> Path:
+    """Copy the app template into the workspace, filling in its port when it is known. Replaces code, never data."""
     target = _app_dir(workspace)
     if target.exists():
         shutil.rmtree(target / "src" / PACKAGE, ignore_errors=True)
@@ -147,32 +175,91 @@ def copy_app(workspace: Path, port: int) -> Path:
         dirs_exist_ok=True,
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
-    runner = target / "src" / PACKAGE / "runner.py"
+    if port is not None:
+        fill_port(target, port)
+    return target
+
+
+def fill_port(app_dir: Path, port: int) -> None:
+    """The port the app falls back to when its program passes none."""
+    runner = app_dir / "src" / PACKAGE / "runner.py"
     runner.write_text(
         runner.read_text(encoding="utf-8").replace(PORT_PLACEHOLDER, str(port)),
         encoding="utf-8",
     )
-    return target
+
+
+def split_references(manifest: Path) -> list[dict]:
+    """Take the ``[[references]]`` tables (and the comment lines just above each) out of the manifest, which an
+    app with a record may not carry, and answer what they said so they can go into the record instead."""
+    text = manifest.read_text(encoding="utf-8")
+    references = tomllib.loads(text).get("references", [])
+    kept: list[str] = []
+    skipping = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped == "[[references]]":
+            while kept and kept[-1].lstrip().startswith("#"):
+                kept.pop()
+            skipping = True
+            continue
+        if skipping and (stripped.startswith("[") or stripped == ""):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    manifest.write_text("\n".join(kept).rstrip("\n") + "\n", encoding="utf-8")
+    return references
+
+
+def keep_existing_references(manifest: Path, workspace: Path) -> None:
+    """Drop the manifest's references to paths that are not in the workspace, which app-install refuses."""
+    references = split_references(manifest)
+    kept = [r for r in references if (workspace / r["path"]).exists()]
+    blocks = "".join(f"\n[[references]]\npath = {json.dumps(r['path'])}\nnote = {json.dumps(r.get('note', ''))}\n" for r in kept)
+    manifest.write_text(manifest.read_text(encoding="utf-8") + blocks, encoding="utf-8")
+
+
+def _app_install(workspace: Path, *args: str) -> None:
+    # own-process: other-tree -- the target workspace's own app-install registers the app in that workspace,
+    # which may be on another release than the checkout this installer runs from
+    _run(["uv", "run", "--no-sync", "app-install", "--repo-root", str(workspace), *args], workspace)
+
+
+def register(workspace: Path, requested_port: int | None) -> int:
+    """Register the copied app through the workspace's app-install and answer the port its record holds.
+
+    An app with a record is regenerated from its manifest; one installed before records is converted, which keeps
+    its port and moves its references into the record; a new one is added, then given its references."""
+    app_dir = _app_dir(workspace)
+    manifest = app_dir / "app.toml"
+    if _record_path(workspace).exists():
+        split_references(manifest)
+        _app_install(workspace, "regenerate", APP_NAME)
+    elif _conf_path(workspace).exists():
+        keep_existing_references(manifest, workspace)
+        _app_install(workspace, "migrate", PACKAGE, "--replace-program-files")
+    else:
+        references = split_references(manifest)
+        _app_install(workspace, "add", PACKAGE, *(["--port", str(requested_port)] if requested_port else []))
+        for reference in references:
+            _app_install(
+                workspace, "reference", "add", APP_NAME, reference["path"], "--note", reference.get("note", "")
+            )
+    port = recorded_port(workspace)
+    if port is None:
+        raise InstallError(f"app-install registered no port for {APP_NAME}")
+    fill_port(app_dir, port)
+    return port
 
 
 def refresh_frontend(app_dir: Path) -> None:
     """Pull the current stock DACTAL query page and connector catalog; keep the bundled copy offline."""
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(HERE / "run.py"),
-            "fetch-frontend",
-            "--assets-dir",
-            str(app_dir / "src" / PACKAGE / "assets"),
-            "--no-refresh-engine",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
+    try:
+        run.fetch_frontend(app_dir / "src" / PACKAGE / "assets", refresh_engine=False)
+    except (OSError, ValueError) as error:
         _say(
             "could not reach dactal.org; keeping the bundled query page: "
-            + proc.stderr.strip()[-300:]
+            + str(error)[-300:]
         )
 
 
@@ -206,6 +293,8 @@ def _run(cmd: list[str], workspace: Path) -> None:
 def install_package(workspace: Path) -> None:
     """The app is a standalone uv project (its own pyproject, uv.lock and .venv), as every
     user-built package in the workspace is: link its venv and sync it from its own lock."""
+    # own-process: other-tree -- runs the venv-link helper of the workspace named by --workspace, which may be
+    # another checkout than the one this installer's venv came from, so an import would link with the wrong copy
     _run(
         [
             "python3",
@@ -242,12 +331,17 @@ def install(
     workspace: Path, requested_port: int | None, offline: bool, skip_start: bool
 ) -> dict:
     check_workspace(workspace)
-    port = pick_port(workspace, requested_port)
+    records = app_records_layout(workspace)
+    chosen_port = None if records else pick_port(workspace, requested_port)
     was_installed = _app_dir(workspace).exists()
-    app_dir = copy_app(workspace, port)
+    app_dir = copy_app(workspace, chosen_port)
     if not offline:
         refresh_frontend(app_dir)
-    write_conf(workspace, port)
+    if chosen_port is None:
+        port = register(workspace, requested_port)
+    else:
+        port = chosen_port
+        write_conf(workspace, port)
     if not skip_start:
         install_package(workspace)
         start(workspace, port)
@@ -266,14 +360,12 @@ def export_path(workspace: Path) -> Path:
 
 def verify(workspace: Path) -> int:
     """Rebuild the export from the workspace's records, then check every saved query."""
+    # own-process: other-tree -- the export is the Data app's code, installed only in the app's own standalone
+    # project and venv (system/apps/workspace_data), not the root venv this skill runs from
     build = subprocess.run(
         [
-            # The export is built from the standard library alone.
-            sys.executable,
-            "-c",
-            "import sys; from pathlib import Path; sys.path.insert(0, 'system/apps/workspace_data/src'); "
-            "from workspace_data import export; "
-            "export.write_export(Path('data/.apps/workspace-data/data/workspace.json'))",
+            "uv", "run", "--no-sync", "--project", f"system/apps/{PACKAGE}",
+            "python", "-m", "workspace_data.export", str(export_path(workspace)),
         ],
         cwd=workspace,
         capture_output=True,
@@ -283,17 +375,14 @@ def verify(workspace: Path) -> int:
         raise InstallError(
             "building the export failed:\n" + build.stderr.strip()[-1500:]
         )
-    return subprocess.run(
-        [
-            sys.executable,
-            str(HERE / "run.py"),
-            "verify-queries",
-            "--export",
-            str(export_path(workspace)),
-            "--prepare",
-            str(_app_dir(workspace) / "src" / "workspace_data" / "assets" / "files_tree.cjs"),
-        ]
-    ).returncode
+    report, code = run.verify_queries(
+        export_path(workspace),
+        run.BUNDLED_ENGINE,
+        strict=False,
+        prepare=_app_dir(workspace) / "src" / "workspace_data" / "assets" / "files_tree.cjs",
+    )
+    run.render_report(report)
+    return code
 
 
 def status(workspace: Path) -> dict:

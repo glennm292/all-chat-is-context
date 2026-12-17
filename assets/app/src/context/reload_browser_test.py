@@ -10,9 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser
-from playwright.sync_api import Page
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Browser, Page, sync_playwright
 from werkzeug.serving import make_server
 
 from context import live, runner, topics
@@ -27,9 +25,9 @@ FUTURE = 4_000_000_000_000_000_000
 @pytest.fixture(scope="module")
 def module_browser() -> Iterator[Browser]:
     """A Chromium for this module; without Fortress (CI, a laptop) Playwright's own, and one that cannot launch fails."""
-    launch_args = {"executable_path": str(FORTRESS_CHROMIUM_PATH)} if FORTRESS_CHROMIUM_PATH.exists() else {}
+    executable_path = str(FORTRESS_CHROMIUM_PATH) if FORTRESS_CHROMIUM_PATH.exists() else None
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(**launch_args)
+        browser = playwright.chromium.launch(executable_path=executable_path)
         try:
             yield browser
         finally:

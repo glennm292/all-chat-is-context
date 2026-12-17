@@ -12,7 +12,13 @@ from imbue.imbue_common.frozen_model import FrozenModel
 from pydantic import Field
 
 from context import data_catalog, live, permissions
-from context.live import REMINDER_MARK, chat_messages, continuing_chat, read_state, split_first_message
+from context.live import (
+    REMINDER_MARK,
+    chat_messages,
+    continuing_chat,
+    read_state,
+    split_first_message,
+)
 
 # A pause this long inside one stretch of conversation starts a new divider.
 CONVERSATION_GAP = timedelta(hours=6)

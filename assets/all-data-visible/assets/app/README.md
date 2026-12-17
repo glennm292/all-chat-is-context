@@ -24,7 +24,7 @@ Change it there, not here: re-running the skill's installer replaces this folder
   minutes.
 
 Check every saved query against the real engine with
-`uv run --no-sync .agents/skills/all-data-visible/scripts/install.py verify`.
+`uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/install.py verify`.
 
 ## Handing a project's data to the Data app
 

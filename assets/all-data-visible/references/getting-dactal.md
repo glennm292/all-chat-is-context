@@ -14,7 +14,7 @@ the catalog gains connectors over time.
 - `https://dactal.org/dactal.js` -- the **query engine** (the singleton attached to
   `window.DACTAL`). This is what runs queries, in the browser and -- with a
   `global.window = global` shim -- in Node (for the query harness in
-  `scripts/verify_queries.js` and for server-side execution in
+  `python/all_data_visible_skill/verify_queries.js` and for server-side execution in
   `assets/run_query.cjs` in the dactal-based skill, for apps with custom surfaces).
   The `.cjs` is load-bearing wherever you copy that file: a `.js` under a
   `package.json` declaring `"type": "module"` -- which `system/package.json` does --
@@ -34,13 +34,13 @@ the catalog gains connectors over time.
 
 ## How to pull them (bundled script)
 
-This skill bundles `scripts/run.py`. Its `fetch-frontend` subcommand downloads
+This skill bundles `python/all_data_visible_skill/run.py`. Its `fetch-frontend` subcommand downloads
 `dactal.html` (with the script srcs rewritten to the dactal.org origin) +
 `catalog.json` into your app's assets dir and refreshes the engine snapshot at this
 skill's `assets/dactal.js`:
 
 ```
-uv run --no-sync .agents/skills/all-data-visible/scripts/run.py fetch-frontend --assets-dir <your-app>/assets
+uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py fetch-frontend --assets-dir <your-app>/assets
 ```
 
 For **server-side execution** you need a local engine copy the Node runner can
@@ -72,7 +72,7 @@ DACTAL is deliberately forgiving and its exact behavior is sometimes only in the
 code. When you need ground truth (a render form, an operator, the reset/import
 logic), grep the fetched `dactal_utils.js` / `dactal.js` rather than guessing --
 that is how the behaviors documented in `linking.md` and `export-and-serving.md`
-were confirmed. Trust `uv run --no-sync .agents/skills/all-data-visible/scripts/run.py verify-queries` (it runs every saved
+were confirmed. Trust `uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py verify-queries` (it runs every saved
 query through the real engine and classifies ok/empty/literal/error) over "it
 didn't throw": DACTAL turns a typo'd dataset name into a literal string and
 silently ignores a bad property.

@@ -1103,6 +1103,8 @@ def _run_provider(app: str, package: str, package_dir: Path) -> tuple[list[dict]
     cached = _PROVIDER_CACHE.get(package)
     if cached and cached[0] == key:
         return cached[1], cached[2]
+    # own-process: other-tree -- datasets.py is another app's code, found by scanning system/apps at run time
+    # and run in that app's own venv, which installs what it imports; this app's venv has none of it
     source = str(package_dir / "datasets.py")
     try:
         own_python = package_dir.parent.parent / ".venv" / "bin" / "python"

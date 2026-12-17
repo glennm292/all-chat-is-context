@@ -25,8 +25,8 @@ Copy this folder to `.agents/skills/all-data-visible/` in a Minds workspace and 
 for "all data visible" (or follow `SKILL.md`). The mechanical part is:
 
 ```
-uv run --no-sync .agents/skills/all-data-visible/scripts/install.py install
-uv run --no-sync .agents/skills/all-data-visible/scripts/install.py verify
+uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/install.py install
+uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/install.py verify
 ```
 
 ## What's inside
@@ -42,7 +42,7 @@ references/
   connectors-and-viz.md          renderers (charts, maps, timelines, heatmaps)
   export-and-serving.md          the {export, data, queries} format, the tour, verification
   getting-dactal.md              pulling the current DACTAL files
-scripts/
+python/all_data_visible_skill/
   install.py                     install | verify | status
   run.py                         fetch-frontend | verify-queries | verify-visual
   verify_queries.js              headless query harness (real engine, in Node)
@@ -85,6 +85,9 @@ v3.10.0 (2026-12-07): a message's `role` tells who wrote it -- `you` only for wh
 typed, `mind` for the replies, and the new `sent` for what arrived in background work (from the
 chat that launched it, or Imbue Studio) and for guidance Context sent on its own; a message typed
 in a Context topic keeps only the person's words.
+v3.11.0 (2026-12-17): installs on Imbue Studio's minds-v0.12 workspaces, whose apps keep a record:
+the workspace's own `app-install` registers the app and writes its program (an install from before
+is converted, keeping its port), and the app's pinned libraries match that release.
 
 A change that alters how an existing query reads is a major; anything additive is a minor.
 

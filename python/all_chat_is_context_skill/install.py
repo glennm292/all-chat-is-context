@@ -5,28 +5,37 @@ Subcommands (run from the workspace root):
 - ``check``    read-only: is this a workspace Context can run in (a chat app that starts and
                takes messages, the routines command), is Context already here, and how much
                conversation the first sort will read, with its estimated cost.
-- ``install``  copy the app in (keeping an existing install's port and all of its data), write its
-               program, install and start it, and add the sorting routine. Nothing is sorted until
+- ``install``  copy the app in (keeping an existing install's port and all of its data), register its
+               program (through the workspace's own ``app-install`` where apps keep records, minds-v0.12
+               and later; written here on an older workspace), install and start it, and add the
+               sorting routine. Nothing is sorted until
                the routine's first run, which starts at once.
 - ``verify``   the app answers, its API describes itself, its own tests pass, and the routine is there.
 - ``status``   where the app is, its port, whether it runs, and how many topics it holds.
 """
 
 import argparse
-import importlib
 import json
+import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from all_chat_is_context_skill.data_app import (
+    DATA_SKILL,
+    data_app_state,
+    data_skill_dir,
+)
+
 HERE = Path(__file__).resolve().parent
-SKILL_ROOT = HERE.parent
+SKILL_ROOT = HERE.parent.parent
 APP_TEMPLATE = SKILL_ROOT / "assets" / "app"
 APP_NAME = "context"
 PACKAGE = "context"
@@ -77,12 +86,20 @@ stderr_logfile_backups=3
 """
 
 
+# A workspace whose apps keep a record (system/config/apps/<name>.toml) has this library; there the workspace's
+# ``app-install`` registers the app and generates its program file, an app's routines live in its own directory,
+# and a hand-written program file or a manifest ``[[references]]`` table is refused.
+APP_INSTALL_LIB = Path("system/libs/app_install")
+RECORDS_DIR = Path("system/config/apps")
+# The app's own routines, on a workspace whose apps keep records.
+APP_ROUTINES = "routines"
+# Where a routine of the app lived before apps kept their routines; a reference to it there is not carried over.
+WORKSPACE_ROUTINES = "system/routines/"
+
+
 # Context requires the Data app (the all-data-visible skill): the person's data is theirs to read directly, so
 # Context has a Data entry and a data view beside work with data behind it. A copy of that skill ships here.
-DATA_SKILL = "all-data-visible"
 BUNDLED_DATA_SKILL = SKILL_ROOT / "assets" / DATA_SKILL
-# What Context reads from the Data app; an older Data app lacks it.
-DATA_CATALOG_MARK = "def write_catalog("
 
 
 class InstallError(Exception):
@@ -110,6 +127,32 @@ def standalone_layout(workspace: Path) -> bool:
     return (workspace / VENV_LINKS).is_file()
 
 
+def app_records_layout(workspace: Path) -> bool:
+    """Whether apps here are registered through ``app-install`` and keep a record (minds-v0.12 and later)."""
+    return (workspace / APP_INSTALL_LIB).is_dir()
+
+
+def _record_path(workspace: Path) -> Path:
+    return workspace / RECORDS_DIR / f"{APP_NAME}.toml"
+
+
+def recorded_port(workspace: Path) -> int | None:
+    try:
+        port = tomllib.loads(_record_path(workspace).read_text(encoding="utf-8")).get("port")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return port if isinstance(port, int) else None
+
+
+def routine_paths(workspace: Path) -> list[Path]:
+    """Where the sorting routine may be: the app's own folder (minds-v0.12 and later), or the workspace's."""
+    return [_app_dir(workspace) / APP_ROUTINES / f"{ROUTINE}.toml", workspace / "system" / "routines" / f"{ROUTINE}.toml"]
+
+
+def has_routine(workspace: Path) -> bool:
+    return any(path.exists() for path in routine_paths(workspace))
+
+
 def check_workspace(workspace: Path) -> None:
     # own-process: other-tree -- names the target workspace's port helper, which the app's program runs there,
     # to check that workspace has it before writing a program that needs it
@@ -128,22 +171,49 @@ def chat_routes_missing() -> list[str]:
     return [route for route in CHAT_ROUTES if route not in paths]
 
 
+# What the bundled app's transcript reader (assets/app/src/context/transcripts.py) reads, restated here because
+# the check runs before Context is installed anywhere, so that reader is in no venv this script can import from.
+# Keep the two in step: the count below is the estimate of what the first sort will read.
+MNGR_ROOT = Path(os.environ.get("MNGR_HOST_DIR", "/home/user/.mngr"))
+INJECTED = re.compile(r"^\s*(<[a-z-]+[ >]|Base directory for this skill|Caveat: |\[Request interrupted)")
+
+
+def _transcript_files() -> list[Path]:
+    found = []
+    for base in (MNGR_ROOT / "agents", MNGR_ROOT / "preserved"):
+        found += [p for p in base.glob("*/events/*/common_transcript/events.jsonl") if "/events/logs/" not in str(p)]
+    return found
+
+
+def _message_count(path: Path) -> int:
+    count = 0
+    for line in path.read_text().splitlines():
+        record = json.loads(line)
+        if record.get("type") != "step" or record.get("source") not in ("user", "agent"):
+            continue
+        text = record.get("message")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if record["source"] == "user" and INJECTED.match(text):
+            continue
+        count += 1
+    return count
+
+
 def history_size(workspace: Path) -> tuple[int, int]:
     """Conversations and messages the first sort will read, counted the way Context reads them."""
-    # import-path: other-tree -- the check runs before Context is installed anywhere, so the reader comes from the
-    # app copy this skill bundles, whose path is known only once the skill is found on disk
-    sys.path.insert(0, str(APP_TEMPLATE / "src"))
-    transcripts = importlib.import_module("context.transcripts")
-
     count, messages = 0, 0
-    for _, _, path in transcripts.transcript_files():
-        found = len(transcripts.read_messages(path))
+    for path in _transcript_files():
+        found = _message_count(path)
         if found:
             count, messages = count + 1, messages + found
     return count, messages
 
 
 def existing_port(workspace: Path) -> int | None:
+    recorded = recorded_port(workspace)
+    if recorded is not None:
+        return recorded
     try:
         match = re.search(r"--url http://localhost:(\d+)", _conf_path(workspace).read_text(encoding="utf-8"))
     except OSError:
@@ -180,9 +250,13 @@ def pick_port(workspace: Path, requested: int | None) -> int:
     return next(p for p in range(FIRST_PORT, 65535) if p not in taken and not _listening(p))
 
 
-def copy_app(workspace: Path, port: int) -> Path:
-    """Copy the app in, filling in its port. Replaces code, never data (data lives under data/.apps/context)."""
+def copy_app(workspace: Path, port: int | None) -> Path:
+    """Copy the app in, filling in its port when it is known. Replaces code, never data (data lives under
+    data/.apps/context), and keeps the app's own routines, which live in its folder on minds-v0.12 and later."""
     target = _app_dir(workspace)
+    kept_routines = None
+    if (target / APP_ROUTINES).is_dir():
+        kept_routines = {p.name: p.read_bytes() for p in (target / APP_ROUTINES).iterdir() if p.is_file()}
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(
@@ -190,10 +264,86 @@ def copy_app(workspace: Path, port: int) -> Path:
         target,
         ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", ".pytest_cache", ".venv", "uv.lock"),
     )
-    for name in ("runner.py", "live.py"):
-        path = target / "src" / PACKAGE / name
-        path.write_text(path.read_text(encoding="utf-8").replace(PORT_PLACEHOLDER, str(port)), encoding="utf-8")
+    if kept_routines is not None:
+        (target / APP_ROUTINES).mkdir(exist_ok=True)
+        for name, content in kept_routines.items():
+            (target / APP_ROUTINES / name).write_bytes(content)
+    if port is not None:
+        fill_port(target, port)
     return target
+
+
+def fill_port(app_dir: Path, port: int) -> None:
+    """The port the app falls back to when its program passes none."""
+    for name in ("runner.py", "live.py"):
+        path = app_dir / "src" / PACKAGE / name
+        path.write_text(path.read_text(encoding="utf-8").replace(PORT_PLACEHOLDER, str(port)), encoding="utf-8")
+
+
+def split_references(manifest: Path) -> list[dict]:
+    """Take the ``[[references]]`` tables (and the comment lines just above each) out of the manifest, which an
+    app with a record may not carry, and answer what they said so they can go into the record instead."""
+    text = manifest.read_text(encoding="utf-8")
+    references = tomllib.loads(text).get("references", [])
+    kept: list[str] = []
+    skipping = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped == "[[references]]":
+            while kept and kept[-1].lstrip().startswith("#"):
+                kept.pop()
+            skipping = True
+            continue
+        if skipping and (stripped.startswith("[") or stripped == ""):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    manifest.write_text("\n".join(kept).rstrip("\n") + "\n", encoding="utf-8")
+    return references
+
+
+def keep_existing_references(manifest: Path, workspace: Path) -> None:
+    """Drop the manifest's references to paths that are not in the workspace, which app-install refuses."""
+    references = split_references(manifest)
+    kept = [r for r in references if (workspace / r["path"]).exists()]
+    blocks = "".join(f"\n[[references]]\npath = {json.dumps(r['path'])}\nnote = {json.dumps(r.get('note', ''))}\n" for r in kept)
+    manifest.write_text(manifest.read_text(encoding="utf-8") + blocks, encoding="utf-8")
+
+
+def _app_install(workspace: Path, *args: str) -> None:
+    # own-process: other-tree -- the target workspace's own app-install registers the app in that workspace,
+    # which may be on another release than the checkout this installer runs from
+    _run(["uv", "run", "--no-sync", "app-install", "--repo-root", str(workspace), *args], workspace)
+
+
+def register(workspace: Path, requested_port: int | None) -> int:
+    """Register the copied app through the workspace's app-install and answer the port its record holds.
+
+    An app with a record is regenerated from its manifest; one installed before records is converted, which keeps
+    its port and moves its routine into its folder and its references into the record; a new one is added, then
+    given its references (all but the routine's, which is added into the app's folder afterwards)."""
+    app_dir = _app_dir(workspace)
+    manifest = app_dir / "app.toml"
+    if _record_path(workspace).exists():
+        split_references(manifest)
+        _app_install(workspace, "regenerate", APP_NAME)
+    elif _conf_path(workspace).exists():
+        keep_existing_references(manifest, workspace)
+        _app_install(workspace, "migrate", PACKAGE, "--replace-program-files")
+    else:
+        references = split_references(manifest)
+        _app_install(workspace, "add", PACKAGE, *(["--port", str(requested_port)] if requested_port else []))
+        for reference in references:
+            if reference["path"].startswith(WORKSPACE_ROUTINES) or not (workspace / reference["path"]).exists():
+                continue
+            _app_install(
+                workspace, "reference", "add", APP_NAME, reference["path"], "--note", reference.get("note", "")
+            )
+    port = recorded_port(workspace)
+    if port is None:
+        raise InstallError(f"app-install registered no port for {APP_NAME}")
+    fill_port(app_dir, port)
+    return port
 
 
 def write_conf(workspace: Path, port: int) -> None:
@@ -253,7 +403,7 @@ def start(workspace: Path, port: int, timeout: float = 90.0) -> None:
 
 def add_routine(workspace: Path) -> bool:
     """Add the sorting routine unless it is there; answers whether it was added."""
-    if (workspace / "system" / "routines" / f"{ROUTINE}.toml").exists():
+    if has_routine(workspace):
         return False
     # own-process: other-tree -- the routine is added by the target workspace's own routines command, in that
     # workspace, which may be on another release than the checkout this script runs from
@@ -267,34 +417,24 @@ def add_routine(workspace: Path) -> bool:
     return True
 
 
-def _data_skill_dir(workspace: Path) -> Path:
-    return workspace / ".agents" / "skills" / DATA_SKILL
-
-
-def _has_catalog(export_py: Path) -> bool:
-    return export_py.is_file() and DATA_CATALOG_MARK in export_py.read_text()
-
-
-def data_app_state(workspace: Path) -> dict:
-    """Whether the Data app Context requires is here and new enough, and whether the skill that installs it is."""
-    skill_export = _data_skill_dir(workspace) / "assets" / "app" / "src" / "workspace_data" / "export.py"
-    app_export = workspace / "system" / "apps" / "workspace_data" / "src" / "workspace_data" / "export.py"
-    return {"skill_current": _has_catalog(skill_export), "app_installed": app_export.is_file(), "app_current": _has_catalog(app_export)}
-
-
 def ensure_data_app(workspace: Path, skip_start: bool) -> dict:
     """Put the all-data-visible skill in place (from the copy bundled here when the workspace has none, or an older
     one) and install or update the Data app from it."""
     state = data_app_state(workspace)
     report = {"skill_added": False, "app_installed_or_updated": False}
     if not state["skill_current"]:
-        target = _data_skill_dir(workspace)
+        target = data_skill_dir(workspace)
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(BUNDLED_DATA_SKILL, target, ignore=shutil.ignore_patterns("__pycache__"))
         report["skill_added"] = True
     if not skip_start and not (state["app_installed"] and state["app_current"]):
-        _run(["uv", "run", "--no-sync", f".agents/skills/{DATA_SKILL}/scripts/install.py", "install"], workspace)
+        if report["skill_added"]:
+            # The skill's package is a workspace member: install it into the root venv before running it.
+            _run(["uv", "sync", "--all-packages"], workspace)
+        # own-process: other-tree -- the all-data-visible skill this step may just have copied in is the target
+        # workspace's, and its package is in no venv this process started with, so an import could not load it
+        _run(["uv", "run", "--no-sync", ".agents/skills/all-data-visible/python/all_data_visible_skill/install.py", "install"], workspace)
         report["app_installed_or_updated"] = True
     return report
 
@@ -305,10 +445,15 @@ def install(workspace: Path, requested_port: int | None, skip_start: bool) -> di
     if missing:
         raise InstallError("this workspace's chat app lacks what Context needs: " + ", ".join(missing))
     data_app = ensure_data_app(workspace, skip_start)
-    port = pick_port(workspace, requested_port)
+    records = app_records_layout(workspace)
+    chosen_port = None if records else pick_port(workspace, requested_port)
     was_installed = _app_dir(workspace).exists()
-    app_dir = copy_app(workspace, port)
-    write_conf(workspace, port)
+    app_dir = copy_app(workspace, chosen_port)
+    if chosen_port is None:
+        port = register(workspace, requested_port)
+    else:
+        port = chosen_port
+        write_conf(workspace, port)
     _data_dir(workspace).mkdir(parents=True, exist_ok=True)
     report = {"app": APP_NAME, "dir": str(app_dir.relative_to(workspace)), "port": port, "updated": was_installed,
               "data_app": data_app}
@@ -335,7 +480,7 @@ def verify(workspace: Path) -> int:
                     failures.append(f"{path} answered something unexpected")
         except (urllib.error.URLError, OSError, ValueError) as e:
             failures.append(f"{path}: {e}")
-    if not (workspace / "system" / "routines" / f"{ROUTINE}.toml").exists():
+    if not has_routine(workspace):
         failures.append("the sorting routine is missing")
     if not data_app_state(workspace)["app_current"]:
         failures.append("the Data app Context requires is missing or too old; re-run install")
@@ -358,7 +503,7 @@ def status(workspace: Path) -> dict:
         "installed": _app_dir(workspace).exists(),
         "port": existing_port(workspace),
         "program": subprocess.run(["supervisorctl", "status", APP_NAME], capture_output=True, text=True).stdout.strip(),
-        "routine": (workspace / "system" / "routines" / f"{ROUTINE}.toml").exists(),
+        "routine": has_routine(workspace),
         "topics": [t["name"] for t in topics],
         "conversations_sorted": len(sorted_state),
     }

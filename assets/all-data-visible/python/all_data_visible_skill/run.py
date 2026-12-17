@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = []
-# ///
 """Deterministic helpers for building a DACTAL data explorer.
 
 Three subcommands, each a cleanly-separable mechanical step of the flow in
@@ -14,7 +10,8 @@ user-steered prose that cannot be chained headless.
 - ``verify-visual``   screenshot each analyses view in a headless browser
 - ``try-query``       run queries you wrote against this workspace's live export, before showing them
 
-Run: ``uv run --no-sync scripts/run.py <subcommand> ...`` (from this skill's directory).
+Run: ``uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py <subcommand> ...``
+(from the workspace root).
 fetch-frontend and verify-queries need only the Python stdlib + Node.js;
 verify-visual additionally needs Playwright + Chromium.
 """
@@ -27,7 +24,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SKILL_ROOT = HERE.parent
+SKILL_ROOT = HERE.parent.parent
 BUNDLED_ENGINE = SKILL_ROOT / "assets" / "dactal.js"
 DACTAL_ORIGIN = "https://dactal.org"
 
@@ -109,7 +106,7 @@ def verify_queries(
     return report, (1 if bad else 0)
 
 
-def _render_report(report: dict) -> None:
+def render_report(report: dict) -> None:
     label = {"ok": "ok", "empty": "EMPTY", "literal": "LITERAL", "error": "ERROR"}
     for q in report["queries"]:
         order = q["order"] if q["order"] is not None else "-"
@@ -122,21 +119,16 @@ def _render_report(report: dict) -> None:
 
 
 def verify_visual(url: str, export_path: Path, out_dir: Path, tags: list[str]) -> int:
-    """Screenshot each saved query view in a headless browser. Delegates to the
-    self-contained PEP 723 verify_visual.py (which owns the playwright dep).
-    """
-    script = HERE / "verify_visual.py"
-    cmd = [
-        "uv", "run", "--no-sync", str(script),
-        "--url", url, "--export", str(export_path), "--out", str(out_dir),
-    ]
-    for tag in tags:
-        cmd += ["--tag", tag]
-    return subprocess.run(cmd).returncode
+    """Screenshot each saved query view in a headless browser (verify_visual.py, which imports Playwright
+    only when it runs)."""
+    from all_data_visible_skill import verify_visual as visual  # noqa: PLC0415
+
+    visual.capture(url, export_path, out_dir, tags)
+    return 0
 
 
 WORKSPACE_EXPORT = Path("data/.apps/workspace-data/data/workspace.json")
-FILES_TREE = HERE.parent / "assets" / "app" / "src" / "workspace_data" / "assets" / "files_tree.cjs"
+FILES_TREE = SKILL_ROOT / "assets" / "app" / "src" / "workspace_data" / "assets" / "files_tree.cjs"
 
 
 def try_queries(queries: list[str], export_path: Path, engine: Path) -> tuple[dict, int]:
@@ -185,7 +177,7 @@ def main() -> None:
         if args.json:
             print(json.dumps(report, indent=2))
         else:
-            _render_report(report)
+            render_report(report)
         raise SystemExit(code)
     elif args.command == "try-query":
         report, code = try_queries(args.queries, args.export, args.engine)

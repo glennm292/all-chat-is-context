@@ -14,9 +14,9 @@ import re
 import subprocess
 import threading
 import time
-from datetime import datetime, timezone
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from context.transcripts import MNGR_ROOT, read_messages
@@ -132,7 +132,7 @@ When the person wants to see data (a project's records, their files, their conve
 When your work here creates data (a list, results, scored or classified items), do this without being asked, before telling the person you are done:
 1. Save it in one of their visible folders (for example data/documents/<subject>/<what>.csv, or a JSON list of flat records), one record per row, with columns named in their words; one file per list they would want on its own.
 2. Rebuild the Data app's export so it includes the file (system/apps/workspace_data/.venv/bin/python -m workspace_data.export data/.apps/workspace-data/data/workspace.json; it takes a minute or two), and find the file's dataset id in data/.apps/workspace-data/data/datasets.json.
-3. Write a query that shows it, check it with uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>', and show it with the command above, titled with what the list is."""
+3. Write a query that shows it, check it with uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py try-query '<query>', and show it with the command above, titled with what the list is."""
     return f"""
 
 This is the Data topic. Its main pane is the Data app: the DACTAL query page over everything this workspace keeps for the person (their conversations and messages, progress steps, files, notes, apps, skills, routines, and every project's data). The data is theirs and they use the page directly; you talk it over with them here.
@@ -140,7 +140,7 @@ This is the Data topic. Its main pane is the Data app: the DACTAL query page ove
 Answer every question you can with a demonstrated query: a DACTAL query that produces the answer from their data, shown in the main pane as a view of its own, so they see the records behind the answer and can keep exploring from it. For each question:
 1. Write the query. The language is in .agents/skills/all-data-visible/references/dactal-query-language.md; what each dataset holds is in .agents/skills/all-data-visible/references/what-gets-exposed.md; the catalog of datasets is data/.apps/workspace-data/data/datasets.json, and the saved views (good examples) are the "queries" of data/.apps/workspace-data/data/workspace.json (large: read only that part).
 2. Run it against their data before showing it, and fix it until it answers ok with the rows you expect:
-  uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>'
+  uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py try-query '<query>'
 3. Show it, titled with the question it answers:
 {show}
 4. Answer in a sentence or two of plain words, reading the result off the query, and point to the view for the detail. Never state a number or fact from the data that the view does not show.
@@ -168,7 +168,7 @@ def reminder(topic: dict) -> str:
         return f"{REMINDER_MARK} You are in the topic \"{topic['name']}\" of the Context app. {ONE_ASSISTANT}"
     return f"""{REMINDER_MARK} {ONE_ASSISTANT}
 
-You are in the Data topic of the Context app. Answer with a demonstrated query whenever possible, as your first message here says in full: write a DACTAL query that produces the answer from the person's data (.agents/skills/all-data-visible/references/dactal-query-language.md), run it until it answers ok with the rows you expect (uv run --no-sync .agents/skills/all-data-visible/scripts/run.py try-query '<query>'), show it in the main pane titled with the question:
+You are in the Data topic of the Context app. Answer with a demonstrated query whenever possible, as your first message here says in full: write a DACTAL query that produces the answer from the person's data (.agents/skills/all-data-visible/references/dactal-query-language.md), run it until it answers ok with the rows you expect (uv run --no-sync .agents/skills/all-data-visible/python/all_data_visible_skill/run.py try-query '<query>'), show it in the main pane titled with the question:
 {_show_data(topic["id"])}
 then answer in a sentence or two read off the result. When their data lacks something the answer needs (a figure's type, a date, a category) and you would work it out yourself, do that work in visible data instead of in your head: write what you add as a data file in one of their visible folders (for example data/reference/<subject>-<what>.csv, one row per record, the key that matches their data, and a source column saying where each value came from), rebuild the export (system/apps/workspace_data/.venv/bin/python -m workspace_data.export data/.apps/workspace-data/data/workspace.json; it takes up to a minute), and answer with a query over their data and the added file together. Say in your answer that you added it and where it came from. Never answer from your own knowledge without putting it in the data first; only a question no data operation could answer (an opinion, advice) is answered without a query."""
 

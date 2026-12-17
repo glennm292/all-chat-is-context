@@ -3,6 +3,8 @@ name: all-chat-is-context
 description: "Install Context in a Minds workspace: an app that turns every conversation with the AI into living topics instead of separate chat threads. Each topic shows where its subject stands (text that rewrites itself), the work it produced (apps running live, skills, documents, pictures) in the middle, and the real conversation beside it, which continues in place. New conversations are sorted into topics automatically every 10 minutes; one-offs go to New and other topics, agent-only work and updates to Internal notes. The person's data stays theirs to read directly: Context requires and installs the Data app (the all-data-visible skill, bundled), has a Data entry for exploring it with the AI alongside, and shows a Data view beside any work with data behind it. Use when the user wants Context, topics instead of chats, 'all chat is context', or gives this skill's repo. Self-contained: bundles the app, its sorting routine, its tests, an installer, and the all-data-visible skill it requires."
 metadata:
   self_contained: true
+  exempt-checks: reachability contents
+  exempt-reason: predates-checks
 ---
 
 # All chat is context
@@ -34,7 +36,7 @@ than by when a chat was opened.
 
 ## What is in this skill
 
-- `scripts/install.py` has four subcommands:
+- `python/all_chat_is_context_skill/install.py` has four subcommands:
   - `check` (read-only): whether the workspace can run Context, whether the Data app it requires
     is here and new enough, and how much history the first sort will read and roughly what it costs
   - `install`: put the Data app in place (installing the bundled `all-data-visible` skill when the
@@ -47,7 +49,7 @@ than by when a chat was opened.
   work, and how to test without speaking for the person.
 - `assets/all-data-visible/` is a copy of the `all-data-visible` skill, which installs the Data
   app Context requires.
-- `scripts/refresh_assets.py` is for the maintainer: it refreshes `assets/app` from a workspace
+- `python/all_chat_is_context_skill/refresh_assets.py` is for the maintainer: it refreshes `assets/app` from a workspace
   where Context was changed.
 
 ## The flow
@@ -56,8 +58,10 @@ Run each step from the workspace root, and show the user what it found before mo
 
 ### 1. See what is there `[script]`
 
+If this skill was just copied in, run `uv sync --all-packages` first.
+
 ```
-uv run --no-sync .agents/skills/all-chat-is-context/scripts/install.py check
+uv run --no-sync .agents/skills/all-chat-is-context/python/all_chat_is_context_skill/install.py check
 ```
 
 It reports:
@@ -76,7 +80,7 @@ Tell the user, in plain terms, what the first sort will read and roughly what it
 that, sorting costs cents per run when something changed, and nothing when nothing did. Then:
 
 ```
-uv run --no-sync .agents/skills/all-chat-is-context/scripts/install.py install
+uv run --no-sync .agents/skills/all-chat-is-context/python/all_chat_is_context_skill/install.py install
 ```
 
 It does five things:
@@ -85,9 +89,13 @@ It does five things:
    skill's own steps 2 to 4 -- project datasets, checking, showing -- can follow later.)
 1. Copies the app to `system/apps/context/`, keeping an existing install's port and leaving its
    data under `data/.apps/context/` untouched.
-2. Writes the app's program.
+2. Registers the app's program: on a workspace whose apps keep records (minds-v0.12 and later)
+   through the workspace's own `app-install`, which gives it its port and writes its program
+   (an install from before records is converted, keeping its port); on an older one it writes
+   the program itself.
 3. Installs and starts it.
-4. Adds the `context-sorting` routine.
+4. Adds the `context-sorting` routine, unless it is there (in the app's own `routines/` folder
+   on minds-v0.12 and later, in `system/routines/` before); an update keeps it.
 
 The routine's first run starts at once and sorts the whole history. That takes a few minutes,
 and the page fills in on its own while it runs.
@@ -95,7 +103,7 @@ and the page fills in on its own while it runs.
 ### 3. Check it `[script]`
 
 ```
-uv run --no-sync .agents/skills/all-chat-is-context/scripts/install.py verify
+uv run --no-sync .agents/skills/all-chat-is-context/python/all_chat_is_context_skill/install.py verify
 ```
 
 ### 4. Show it `[prose]`
